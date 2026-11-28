@@ -1,0 +1,82 @@
+nv-rs physics replay 1
+# Patrick's PC run on 8c17bf8 (2026-11-28 11:20 UTC, the game's self-test with Delirium): each
+# scenario's hits (their frames, bodies, impulses and directions), its slope, its bumps, the
+# trench's ground as cast under the body and its length as recorded; each frame's seconds the
+# scenario's mean. The flat scenarios stood on clear ground.
+scenario light-standing
+expect stays 65.6
+slope 0.0000 0.0000
+frames 632 0.0079
+hit 1 Bip01_Spine2 25.90 -0.0015 -1.0000 0.0000
+end
+scenario head-shot
+expect stays 65.6
+slope 0.0000 0.0000
+frames 637 0.0079
+hit 1 Bip01_Head 25.90 -0.0015 -1.0000 0.0000
+end
+scenario staggering-hit
+expect stays 65.6
+slope 0.0000 0.0000
+frames 675 0.0079
+hit 1 Bip01_Spine2 25.90 -0.0015 -1.0000 0.0000
+hit 32 Bip01_Spine2 25.90 0.0009 -1.0000 0.0000
+end
+scenario downed-face-down
+expect rises 65.6
+slope 0.0000 0.0000
+frames 1913 0.0085
+hit 1 Bip01_Spine2 160.00 0.0015 1.0000 0.0000
+hit 206 Bip01_Spine2 25.90 -0.0670 -0.9978 0.0000
+end
+scenario downed-face-up
+expect rises 65.6
+slope 0.0000 0.0000
+frames 1895 0.0086
+hit 1 Bip01_Spine2 160.00 -0.0015 -1.0000 0.0000
+hit 221 Bip01_R_Forearm 25.90 -0.0231 -0.9997 0.0000
+end
+scenario mid-rise-hit
+expect rises 65.6
+slope 0.0000 0.0000
+frames 2077 0.0083
+hit 1 Bip01_Spine2 160.00 -0.0015 -1.0000 0.0000
+hit 320 Bip01_Spine2 25.90 -0.0553 -0.9985 0.0000
+end
+scenario kill-mid-rise
+expect dies 65.6
+slope 0.0000 0.0000
+frames 790 0.0100
+hit 1 Bip01_Spine2 160.00 -0.0015 -1.0000 0.0000
+kill 282
+end
+scenario past-threshold
+expect rises 65.6
+slope 0.0000 0.0000
+frames 1698 0.0083
+hit 1 Bip01_Spine2 160.00 -0.0015 -1.0000 0.0000
+end
+scenario light-standing-slope
+expect stays 67.1
+slope 0.0479 0.1619
+frames 643 0.0078
+hit 1 Bip01_Spine2 25.90 0.5543 -0.8323 0.0000
+end
+scenario past-threshold-slope
+expect rises 67.1
+slope 0.0479 0.1619
+frames 1399 0.0100
+hit 1 Bip01_Spine2 160.00 0.5543 -0.8323 0.0000
+end
+scenario trench
+expect rises 67.3
+slope 0.0000 0.0000
+bumps 15.8 100.0
+grid -3.5 -0.8 2.0 -3.3 -13.7 -2.0 0.8 3.5 -3.0 -13.4 -1.7 0.3 0.0 -8.1 -16.1 -1.8 0.2 -4.7 -11.8 -19.5 -1.1 -5.2 -10.5 -15.8 -28.1
+frames 1853 0.0104
+hit 1 Bip01_Spine2 25.90 -0.0007 -1.0000 0.0000
+hit 425 Bip01_Spine2 160.00 0.0036 -1.0000 0.0000
+hit 485 Bip01_R_Forearm 25.90 0.0276 -0.9996 0.0000
+hit 503 Bip01_Spine2 25.90 0.0355 -0.9994 0.0000
+hit 524 Bip01_L_Calf 25.90 -0.0432 0.9991 0.0000
+end

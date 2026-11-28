@@ -7,6 +7,25 @@ machinery runs.
 
 ## Resume here
 
+### Claude, 2026-11-28 (Patrick's PC run on 8c17bf8: 135 passed, 7 failed; 9 of 11 scenarios pass)
+
+**Status: see the commit.** The run is a CI replay (`replays/pc-8c17bf8.txt`, nothing open; it
+passed in CI before these changes too: the stand-in neither steps on the trench for 3 s nor hovers
+at the let-go's edge). Fixed, each with a unit test of the decision:
+- The trench's body stood stepping on the uneven ground (0.29 m/s) and "not upright 3 s after New
+  Physics stood" dropped it, Delirium throwing its legs 54 units a frame (the jumps, the 31 m/s
+  launch, under the ground, down again of its own): upright when the time is up, it goes back to
+  the animation all the same, New Physics' balance carrying it (`next_own`; the old condition
+  fails the test).
+- The slope's knockdown was never let go: its upper body hovered at 1.5 units off the animation,
+  the legs' blend began and was eased out a dozen times. `new_physics::let_go_step`: a blend still
+  begins only with the upper body under 1.5 units (a runner a few units off is held, as before),
+  but once begun it goes on while the upper body stays within 3 units (`LET_GO_BLEND`) or the body
+  stays settled, the whole body blending in over half a second, then let go
+  (`a_calm_body_near_its_animation_is_always_let_go`).
+Not changed: the slope knockdown's forearm at 10.2 m/s in its fall (0.7 s; at most 9): Delirium's
+own arm in the fall, reported, not smoothed away.
+
 ### Claude, 2026-11-28 (Patrick's PC run on fcb591c: 108 passed, 34 failed; knockdowns stood, the range's railing)
 
 **Status: see the commit.** The run is a CI replay (`crates/host/src/replays/pc-fcb591c.txt`, the

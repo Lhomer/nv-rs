@@ -5536,3 +5536,35 @@ fn a_trench_bank_has_no_step_edge() {
     rig_fixture::FLOOR.with(|c| c.set(None));
     assert!(failed.is_empty(), "{failed:#?}");
 }
+
+/// Patrick's PC run on 8c17bf8's slope knockdown: standing again on its balance, its upper body
+/// hovering about 1.5 units off the animation (just under, just over), its legs 7 off, it was never
+/// let go (the legs' blend began and was eased back out a dozen times). Calm and close, its whole
+/// body is blended in and let go within the blend's half second, whatever the upper body does
+/// meanwhile; close at once, at once; a fall eases a blend back out; far off, it is held.
+#[test]
+fn a_calm_body_near_its_animation_is_always_let_go() {
+    let dt = 1.0 / 100.0;
+    let mut release = 0.0;
+    let mut let_go = None;
+    for i in 0..200 {
+        let off = if i % 2 == 0 { 1.4 } else { 1.6 };
+        let (r, go) = let_go_step(true, true, off, 6.9, release, dt);
+        release = r;
+        if go {
+            let_go = Some(i);
+            break;
+        }
+    }
+    let i = let_go.expect("never let go");
+    assert!((i as f32 + 1.0) * dt <= RELEASE_FOR + 2.0 * dt, "{i}");
+    assert_eq!(let_go_step(true, true, 0.5, 0.5, 0.0, dt), (0.0, true));
+    let (r, go) = let_go_step(false, false, 1.0, 1.0, 0.3, dt);
+    assert!(!go && r < 0.3);
+    assert_eq!(let_go_step(true, true, 30.0, 6.9, 0.0, dt), (0.0, false));
+    // A runner's body a few units off its animation never begins a blend (it is held, never let
+    // go); one begun goes on through a short drift past LET_GO_OFF.
+    assert_eq!(let_go_step(true, true, 5.0, 5.0, 0.0, dt), (0.0, false));
+    let (r, _) = let_go_step(true, false, 2.5, 6.9, 0.2, dt);
+    assert!(r > 0.2, "{r}");
+}

@@ -480,6 +480,21 @@ fn the_range_obstacles_never_shove_the_body() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
+/// Open over Patrick's PC run on 8c17bf8 (`replays/pc-8c17bf8.txt`), each reported to him.
+const KNOWN_OPEN_PC_8C17BF8: &[(&str, &str)] = &[];
+
+/// Patrick's PC run on 8c17bf8 (the game's self-test with Delirium, its flat scenarios on clear
+/// ground; `replays/pc-8c17bf8.txt`), run again over the stand-in, each scenario acted by its
+/// plan.
+#[test]
+fn replay_patricks_pc_run_on_8c17bf8() {
+    let scenarios = physics_replay::parse(include_str!("replays/pc-8c17bf8.txt")).unwrap();
+    assert_eq!(scenarios.len(), 11);
+    let (failed, fixed) = run_all(&scenarios, KNOWN_OPEN_PC_8C17BF8);
+    assert!(failed.is_empty(), "failed: {failed:#?}");
+    assert!(fixed.is_empty(), "fixed, take off KNOWN_OPEN: {fixed:#?}");
+}
+
 /// A replay recorded by the game's self-test (`NV_PHYSICS_REPLAY`, a file; nothing to do without
 /// one).
 #[test]

@@ -1617,7 +1617,7 @@ pub fn apply(e: &mut Engine) {
         );
         // Its legs blending into the animation before it is let go (`RELEASE_FOR`).
         let drawn = if a.release > 0.0 {
-            blend_legs(&drawn, &anim, (a.release / RELEASE_FOR).min(1.0))
+            blend_into(&drawn, &anim, (a.release / RELEASE_FOR).min(1.0))
         } else {
             drawn
         };
@@ -1772,51 +1772,30 @@ pub fn apply(e: &mut Engine) {
             && np.phase() == Phase::Standing
             && !np.muscles.soft()
             && np.balance.step.is_none();
-        if calm {
-            let (off, legs) = a.drawn.iter().zip(&anim).zip(&model().bodies).fold(
-                (0.0f32, 0.0f32),
-                |(off, legs), ((d, an), b)| {
-                    let l = length(sub(d.1, an.1));
-                    if is_leg(&b.node) {
-                        (off, legs.max(l))
-                    } else {
-                        (off.max(l), legs)
-                    }
-                },
-            );
-            if off < LET_GO_OFF && legs < LET_GO_OFF {
-                summary(&mut a);
-                continue;
-            }
-            // Only its legs off (standing on a slope or a step, the animation's feet level): they
-            // blend into the animation over RELEASE_FOR, then it is let go, never snapped there in
-            // a frame and never held for good, its AI waiting (Patrick, 9:26 PM: the CI's replay
-            // on a slope).
-            if off < LET_GO_OFF {
-                if a.release == 0.0 {
-                    note(format!(
-                        "{:08X}: [np let go] its legs {legs:.1} u off the animation (uneven ground): \
-                         blended into it over {RELEASE_FOR:.1} s, then let go",
-                        a.id
-                    ));
+        let (off, legs) = a.drawn.iter().zip(&anim).zip(&model().bodies).fold(
+            (0.0f32, 0.0f32),
+            |(off, legs), ((d, an), b)| {
+                let l = length(sub(d.1, an.1));
+                if is_leg(&b.node) {
+                    (off, legs.max(l))
+                } else {
+                    (off.max(l), legs)
                 }
-                a.release += dt;
-            } else {
-                a.release = (a.release - RELEASE_BACK * dt).max(0.0);
-            }
-        } else if settled && a.release > 0.0 {
-            // Its legs already blending in: a step its own balance takes meanwhile (its feet on
-            // uneven ground, off the animation's) never pulls them back. Cut off, the legs went
-            // back to the step's pose in a frame, 5 units (the trench replay): the blend goes on,
-            // then it is let go.
-            a.release += dt;
-            if a.release >= RELEASE_FOR {
-                summary(&mut a);
-                continue;
-            }
-        } else {
-            // A new hit or a fall: the legs eased back out of the animation, never snapped.
-            a.release = (a.release - RELEASE_BACK * dt).max(0.0);
+            },
+        );
+        let (release, go) = let_go_step(calm, settled, off, legs, a.release, dt);
+        if release > 0.0 && a.release == 0.0 {
+            note(format!(
+                "{:08X}: [np let go] {:.1} u off the animation (its legs {legs:.1}, the rest \
+                 {off:.1}): blended into it over {RELEASE_FOR:.1} s, then let go",
+                a.id,
+                legs.max(off)
+            ));
+        }
+        a.release = release;
+        if go {
+            summary(&mut a);
+            continue;
         }
         close_if_due(&mut a);
         keep.push(a);
@@ -3875,6 +3854,41 @@ pub(crate) fn is_dead(e: &Engine, actor: u32) -> bool {
     matches!(e.mem.u32(actor + LIFE_STATE), 1 | 2)
 }
 
+/// How far off the animation a calm standing body's upper body may drift (game units) while a
+/// blend begun under [`LET_GO_OFF`] goes on: past it (a runner's or a walker's body away from its
+/// animation), the blend eased back out and the body held on its balance.
+pub const LET_GO_BLEND: f32 = 3.0;
+
+/// A body's let-go this frame, `dt` seconds on: whether it is calm (standing on its balance, no
+/// step), settled (no hit for a while, not down), how far off the animation its upper body (`off`)
+/// and its legs are (game units), its blend so far (s): its blend now, and whether it is let go.
+/// Close to the animation, let go at once; calm with its upper body under [`LET_GO_OFF`] (its
+/// legs any way off: a slope or a step, the animation's feet level), its whole body blended in
+/// over [`RELEASE_FOR`], then let go. A blend begun goes on while the upper body stays within
+/// [`LET_GO_BLEND`] or the body stays settled (Patrick's PC run on 8c17bf8: on the slope its upper
+/// body hovered at 1.5 units off, the legs' blend began and was eased back out a dozen times and
+/// it was never let go); a new hit or a fall eases it back out.
+pub(crate) fn let_go_step(
+    calm: bool,
+    settled: bool,
+    off: f32,
+    legs: f32,
+    release: f32,
+    dt: f32,
+) -> (f32, bool) {
+    if calm && off < LET_GO_OFF && legs < LET_GO_OFF {
+        return (release, true);
+    }
+    let blending =
+        calm && off < LET_GO_OFF || release > 0.0 && (calm && off < LET_GO_BLEND || settled);
+    if blending {
+        let release = release + dt;
+        (release, release >= RELEASE_FOR)
+    } else {
+        ((release - RELEASE_BACK * dt).max(0.0), false)
+    }
+}
+
 /// The legs' blend into the animation before a calm body is let go (s).
 pub const RELEASE_FOR: f32 = 0.5;
 /// A blend cut off is eased back out this many times as fast as it came in (a quarter second
@@ -3886,17 +3900,13 @@ fn is_leg(node: &str) -> bool {
     node.contains("Thigh") || node.contains("Calf") || node.contains("Foot")
 }
 
-/// `drawn` with its legs `k` of the way to `anim` (0 to 1; the rest as drawn).
-fn blend_legs(drawn: &[(M3, V3)], anim: &[(M3, V3)], k: f32) -> Vec<(M3, V3)> {
+/// `drawn` `k` of the way to `anim` (0 to 1), every body.
+fn blend_into(drawn: &[(M3, V3)], anim: &[(M3, V3)], k: f32) -> Vec<(M3, V3)> {
     use ragdoll_core::active::{m_from_q, qfrom_m};
     drawn
         .iter()
         .zip(anim)
-        .zip(&model().bodies)
-        .map(|((d, a), b)| {
-            if !is_leg(&b.node) {
-                return *d;
-            }
+        .map(|(d, a)| {
             let (q0, mut q1) = (qfrom_m(&d.0), qfrom_m(&a.0));
             if q0.iter().zip(&q1).map(|(x, y)| x * y).sum::<f32>() < 0.0 {
                 q1 = q1.map(|x| -x);

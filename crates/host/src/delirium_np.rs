@@ -739,7 +739,11 @@ pub(crate) fn next_own(
                 0.0
             };
             let next = Own::Up { since, still };
-            if still >= UP_STILL_FOR {
+            // Upright still moving (catching steps on uneven ground) when the time is up: back to
+            // the animation all the same, New Physics' standing balance carrying it till it is
+            // calm, never dropped from its feet (Patrick's PC run on 8c17bf8: the trench's body
+            // stood stepping at 0.29 m/s, was dropped, and Delirium threw its legs 54 units).
+            if still >= UP_STILL_FOR || since >= UP_MOST && upright {
                 (next, Some(Change::Upright))
             } else if since >= UP_MOST {
                 (next, Some(Change::Stuck))
@@ -2701,6 +2705,16 @@ mod tests {
         let (i, c) = stuck.unwrap();
         assert_eq!(c, Some(Change::Stuck));
         assert!(((i + 1) as f32 * dt - UP_MOST).abs() < 2.0 * dt);
+        // Upright but never still (stepping) when the time is up: back to the animation, never
+        // dropped.
+        let stepping = Own::Up {
+            since: UP_MOST,
+            still: 0.0,
+        };
+        assert_eq!(
+            next_own(stepping, false, false, true, 0.3, dt).1,
+            Some(Change::Upright)
+        );
         // Fallen again while held.
         let up = Own::Up {
             since: 1.0,
