@@ -20,7 +20,7 @@
 //! `008c65a0` does nothing.
 
 use super::FAMILY;
-use crate::{ai_queries, dispatch, save, slot_target};
+use crate::{ai_queries, dispatch, forms, save, slot_target};
 use engine_core::ptr::Ptr;
 use engine_core::typed::leaf;
 use engine_core::x87::{x87_quiet_bits, x87_store32};
@@ -65,8 +65,6 @@ const PACKAGE_TYPE_NAMES: u32 = 0x0119_bcb0;
 const CALENDAR_GET_HOUR: u32 = 0x0086_7da0;
 /// `ActorPackageData::CreateActorPackageData` (`cdecl`, the package type).
 const CREATE_ACTOR_PACKAGE_DATA: u32 = 0x008c_6ca0;
-/// `TESPackage::CreatePackage` (`cdecl`, the type).
-const CREATE_PACKAGE: u32 = 0x0067_0b90;
 /// `TESPackage::CalculateProcedureType` (`thiscall`, one word).
 const CALCULATE_PROCEDURE_TYPE: u32 = 0x0067_77b0;
 /// `TESObjectREFR::SetTargeted` (`thiscall`, one word).
@@ -87,9 +85,7 @@ const BUFFER_READ: u32 = 0x0086_4980;
 /// (`thiscall`, one id).
 const ADD_CHANGED_FORM_ID: u32 = 0x0084_aa30;
 const CHANGED_FORM_LOOKUP: u32 = 0x0084_aa90;
-/// The form for an id (`cdecl`) and `__RTDynamicCast` (`cdecl`, five words) from `TESForm` to
-/// `TESPackage` or `TESObjectREFR`.
-const FORM_FOR_ID: u32 = 0x0048_39c0;
+/// `__RTDynamicCast` (`cdecl`, five words) from `TESForm` to `TESPackage` or `TESObjectREFR`.
 const RT_DYNAMIC_CAST: u32 = 0x00ec_43fb;
 const TYPE_TES_FORM: u32 = 0x0118_3028;
 const TYPE_TES_PACKAGE: u32 = 0x0118_46a0;
@@ -169,9 +165,14 @@ fn clamp_procedure_index(e: &mut Engine, this: Ptr) {
     }
 }
 
-/// The form for `id` cast to `target` (`004839c0`, then `__RTDynamicCast` from `TESForm`).
+/// The form for `id` (`004839c0`, the forms family's) cast to `target` (`__RTDynamicCast`
+/// from `TESForm`).
 fn cast_form(e: &mut Engine, id: u32, target: u32) -> u32 {
-    let form = e.call(FORM_FOR_ID, &args![id]).u32();
+    let form = typed_call!(
+        forms::FAMILY,
+        0x0048_39c0,
+        forms::tesform::form_by_id(e, id)
+    );
     e.call(
         RT_DYNAMIC_CAST,
         &args![form, 0u32, TYPE_TES_FORM, target, 0u32],
@@ -545,7 +546,11 @@ pub fn load_game_buffer(e: &mut Engine, this: Ptr, buffer: Ptr) {
             e.call(BUFFER_READ, &args![buffer, kind_at, 1u32]);
             let kind = e.mem.i8(kind_at);
             if kind != -1 {
-                let package = e.call(CREATE_PACKAGE, &args![i32::from(kind)]).u32();
+                let package = typed_call!(
+                    forms::FAMILY,
+                    0x0067_0b90,
+                    forms::package::create_package(e, i32::from(kind))
+                );
                 set_word(e, this, PACKAGE, package);
                 let new_id = form_id(e, package);
                 let changed = e.mem.u32(CHANGED_FORMS);

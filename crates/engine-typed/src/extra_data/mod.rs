@@ -12,8 +12,14 @@
 //! the friend hits, the refraction property and the saved animation and havok data ([`followers`])
 //! and the constructors and destructors of the small classes with the save buffer's accessors
 //! ([`classes`]), the save size, `SaveGame` and `LoadGame` of the old save format ([`save_game`]),
-//! and `SaveGame_ov2`, `LoadGame_ov2`, the buffered load's fix-up, `FinishLoadGame` and the clean-up
-//! after a load of the buffered format ([`buffered`]). The list's own operations (its
+//! and `SaveGame_ov2`, `LoadGame_ov2`, the buffered load's fix-up, `FinishLoadGame` and the
+//! clean-up after a load of the buffered format ([`buffered`]), and from its part 5 file the last
+//! run of getters and setters with the saved state's drop and the two getters over a list held in
+//! an object ([`more_setters`]) and the small templates the compiler placed there: the navmesh
+//! array and its counted pointer, the shared array's set size, the actor cause's handle, the
+//! reference map and the bound object array ([`arrays`]), and from the extra data objects unit
+//! (`extradataobjects.rs`) its first 116 functions, the constructors, destructors and `Compare`s of
+//! the small extra data classes and the lock record ([`objects`]). The list's own operations (its
 //! constructors, `AddExtra`, `RemoveExtra`, the type bitmap, the thread's cache) are the cell
 //! references family's (`cell_refs::extra_list`), the lookup `GetExtraData` (`00410220`) the
 //! dispatch family's. Every caller reaches these functions by address; the unit's translation that
@@ -43,25 +49,31 @@
 //! `00422420`) where their setters build one, the data handler's `bClearingData` (`004226e0`, whose
 //! answer the follower removal never uses) and a one-word local's store (`008c71b0`), and for the
 //! save and load functions the save-load object's and the buffers' accessors, an array's count and
-//! element, a reference's parent cell, a list node's item store and a created form's id (each file's
-//! header lists them). Each type,
-//! next or word is read once where the exe reads it again with nothing in between that could change
-//! it. A virtual call (an extra data's slot 0 delete, its slot 4 `Compare`, the type 0x92 copy's
-//! slot 0xc, a primitive's slot 0) stays a call through the slot: each class has its own body. The
+//! element, a reference's parent cell, a list node's item store and a created form's id (each
+//! file's header lists them), and for part 5 a form's flags word and its bit test, the byte at +0xc
+//! of an extra data, the say-to topic info's topic store, the water zone map's counts, placement
+//! `new`, the compare of two counted pointers, a 4-byte `memmove`, the memory manager's address and
+//! a list held at +0x28 of its object, and for the objects unit an array's element (`006a7ad0`), a
+//! form's process (`008d8520`), the guards' word compare (`009a3830`) and a reference's angles
+//! (`00430830`); the empty simple list's constructor (`0096a2d0`) and the world location's
+//! (`006d5320`, which stores nothing) are done in place by the whole family. Each type, next or
+//! word is read once where the exe reads it again with nothing in between that could change it. A
+//! virtual call (an extra data's slot 0 delete, its slot 4 `Compare`, the type 0x92 copy's slot
+//! 0xc, a primitive's slot 0) stays a call through the slot: each class has its own body. The
 //! constructors, destructors and setters of other units, `operator new` and `operator delete` are
 //! called by address.
 //!
 //! **Extenders.** JIP LN NVSE has nine sites here, each kept where the translation has it:
-//! `AddExtraCopy`'s arm for its keyed data's type 0x27 (`0x411978`), that type's entries in the
-//! two default scans' tables (`0x41D0F6`, `0x41D212`, `0x41D25A`) and in the buffered save's and
-//! load's jump tables (`0x427F30`, `0x42C328`), while JIP is installed; the
-//! hotkey copy of `CopyListForReference` (`0x412675`), the owner test of `CompareListForContainer`
-//! (`0x41271E`) and the reference pointer setter's persistence test (`0x41C833`), with its fixes
-//! on. JIP wraps `GetCanNotWear` (`00418b10`), which stays translated, and xNVSE `0041af70` (the
-//! script lines family's): both stay out of this family and are called by address, as a wrapped
-//! member would send the whole family by address. No other extender replaces or patches these
-//! functions; xNVSE, JIP and JohnnyGuitar call the getters, the setters and `AddExtraCopy` by
-//! address, which reaches them here.
+//! `AddExtraCopy`'s arm for its keyed data's type 0x27 (`0x411978`), that type's entries in the two
+//! default scans' tables (`0x41D0F6`, `0x41D212`, `0x41D25A`) and in the buffered save's and load's
+//! jump tables (`0x427F30`, `0x42C328`), while JIP is installed; the hotkey copy of
+//! `CopyListForReference` (`0x412675`), the owner test of `CompareListForContainer` (`0x41271E`)
+//! and the reference pointer setter's persistence test (`0x41C833`), with its fixes on. JIP wraps
+//! `GetCanNotWear` (`00418b10`), which stays translated, and xNVSE `0041af70` (the script lines
+//! family's): both stay out of this family and are called by address, as a wrapped member would
+//! send the whole family by address. No other extender replaces or patches these functions; xNVSE,
+//! JIP and JohnnyGuitar call the getters, the setters and `AddExtraCopy` by address, which reaches
+//! them here.
 //!
 //! **Which thread.** Every thread that touches a list (main, the loaders, the AI threads), under
 //! the extra data lock as the exe takes it: [`Threads::Both`]. The floats are moved, not computed
@@ -70,6 +82,7 @@
 //! stores, and the sine and cosine, the x87's `FSINCOS` as `engine_core::x87` has it.
 
 pub mod access;
+pub mod arrays;
 pub mod buffered;
 pub mod cell_data;
 pub mod classes;
@@ -78,6 +91,8 @@ pub mod followers;
 pub mod init_item;
 pub mod links;
 pub mod load;
+pub mod more_setters;
+pub mod objects;
 pub mod packages;
 pub mod records;
 pub mod rooms;
@@ -587,6 +602,227 @@ fn funcs() -> Vec<(u32, AbiFn)> {
         entry!(0x0042_d9e0, buffered::finish_load_game(u32, u32)),
         entry!(0x0042_dae0, buffered::clean_up_loaded(u32, u32)),
         entry!(0x0042_dd70, classes::copy_byte_d_to_c(u32)),
+        entry!(0x0042_dd90, more_setters::drop_saved_state(u32, u32)),
+        entry!(0x0042_dde0, more_setters::set_hot_key(u32, u8)),
+        entry!(0x0042_de90, more_setters::hot_key(u32) -> u8),
+        entry!(0x0042_dec0, more_setters::remove_hot_key(u32)),
+        entry!(0x0042_dee0, more_setters::set_info_general_topic(u32, u32)),
+        entry!(0x0042_df90, more_setters::info_general_topic(u32, u32) -> u32),
+        entry!(0x0042_dff0, more_setters::topic_is_empty(u32) -> bool),
+        entry!(0x0042_e010, more_setters::topic_forward(u32, u32)),
+        entry!(0x0042_e040, more_setters::remove_info_general_topic(u32)),
+        entry!(0x0042_e060, more_setters::set_talking_actor(u32, u32, u32)),
+        entry!(0x0042_e110, more_setters::talking_actor(u32) -> u32),
+        entry!(0x0042_e130, more_setters::remove_talking_actor(u32)),
+        entry!(0x0042_e150, more_setters::set_model_swap(u32, u32, u32)),
+        entry!(0x0042_e210, more_setters::model_swap_new(u32, u32, u32) -> u32),
+        entry!(0x0042_e250, more_setters::model_swap(u32) -> u32),
+        entry!(0x0042_e280, more_setters::remove_model_swap(u32)),
+        entry!(0x0042_e2a0, more_setters::navmesh_portal(u32) -> u32),
+        entry!(0x0042_e2c0, more_setters::set_navmesh_portal(u32, u32)),
+        entry!(0x0042_e380, more_setters::set_weapon_mod_slot(u32, u8)),
+        entry!(0x0042_e450, more_setters::weapon_mod_flags_new(u32, u8) -> u32),
+        entry!(0x0042_e480, more_setters::or_byte_c(u32, u8)),
+        entry!(0x0042_e4a0, more_setters::set_weapon_mod_flags(u32, u8)),
+        entry!(0x0042_e560, more_setters::weapon_mod_flags(u32) -> u8),
+        entry!(0x0042_e5a0, more_setters::set_is_modding(u32, u8)),
+        entry!(0x0042_e650, more_setters::is_modding_new(u32, u8) -> u32),
+        entry!(0x0042_e680, more_setters::set_byte_c(u32, u8)),
+        entry!(0x0042_e6a0, more_setters::is_modding_delete(u32, u32) -> u32),
+        entry!(0x0042_e6d0, more_setters::is_modding_drop(u32)),
+        entry!(0x0042_e6f0, more_setters::remove_is_modding(u32)),
+        entry!(0x0042_e730, more_setters::remove_navmesh_portal(u32)),
+        entry!(0x0042_e760, more_setters::add_faction_changes(u32)),
+        entry!(0x0042_e800, more_setters::faction_changes(u32) -> u32),
+        entry!(0x0042_e820, more_setters::add_dismemberment(u32) -> u32),
+        entry!(0x0042_e8c0, more_setters::dismemberment(u32) -> u32),
+        entry!(0x0042_e8e0, more_setters::remove_dismemberment(u32)),
+        entry!(0x0042_e910, more_setters::actor_cause(u32) -> u32),
+        entry!(0x0042_e930, more_setters::set_actor_cause(u32, u32)),
+        entry!(0x0042_ea00, more_setters::actor_cause_assign_at(u32, u32)),
+        entry!(0x0042_ea20, more_setters::combat_style(u32) -> u32),
+        entry!(0x0042_ea50, more_setters::set_combat_style(u32, u32)),
+        entry!(0x0042_eb10, more_setters::combat_style_new(u32, u32) -> u32),
+        entry!(0x0042_eb40, more_setters::ammo(u32) -> u32),
+        entry!(0x0042_eb60, more_setters::set_ammo(u32, u32, u32)),
+        entry!(0x0042_ec30, more_setters::ammo_new(u32, u32, u32) -> u32),
+        entry!(0x0042_ec70, more_setters::set_say_to_info(u32, u32)),
+        entry!(0x0042_ed30, more_setters::say_to_topic(u32) -> u32),
+        entry!(0x0042_ed70, more_setters::say_to_info(u32) -> u32),
+        entry!(0x0042_edb0, more_setters::remove_say_to(u32)),
+        entry!(0x0042_ede0, more_setters::say_to_extra(u32) -> u32),
+        entry!(0x0042_ee00, more_setters::set_say_to_topic(u32, u32)),
+        entry!(0x0042_eec0, more_setters::set_say_to_response(u32, u32)),
+        entry!(0x0042_eef0, more_setters::say_to_response(u32) -> u32),
+        entry!(0x0042_ef20, more_setters::add_said_once(u32, u32)),
+        entry!(0x0042_efe0, more_setters::said_once(u32) -> u32),
+        entry!(0x0042_f000, more_setters::remove_said_once(u32)),
+        entry!(0x0042_f030, more_setters::update_water_zone(u32, u32, u8) -> u32),
+        entry!(0x0042_f130, more_setters::water_zone_has(u32, u32) -> bool),
+        entry!(0x0042_f180, more_setters::water_zone_lookup(u32) -> u32),
+        entry!(0x0042_f1d0, more_setters::water_zone_map(u32) -> u32),
+        entry!(0x0042_f200, more_setters::set_ignored_by_sandbox(u32, u8)),
+        entry!(0x0042_f2d0, more_setters::ignored_by_sandbox(u32) -> bool),
+        entry!(0x0042_f300, more_setters::set_patrol_ref_in_use(u32, u32)),
+        entry!(0x0042_f3d0, more_setters::patrol_ref_can_be_used_by(u32, u32) -> bool),
+        entry!(0x0042_f420, more_setters::follower_swim_breadcrumbs(u32) -> u32),
+        entry!(0x0042_f4c0, arrays::element_assign(u32, u32)),
+        entry!(0x0042_f4e0, arrays::refr_map_new(u32, u32) -> u32),
+        entry!(0x0042_f510, arrays::navmesh_array_delete(u32, u32) -> u32),
+        entry!(0x0042_f540, arrays::refr_map_delete(u32, u32) -> u32),
+        entry!(0x0042_f570, arrays::bound_object_array_new(u32) -> u32),
+        entry!(0x0042_f5a0, arrays::min_word(u32, u32) -> u32),
+        entry!(0x0042_f5d0, arrays::reallocate(u32, u32) -> u32),
+        entry!(0x0042_f5f0, arrays::set_size(u32, u32, u8)),
+        entry!(0x0042_f730, arrays::actor_cause_handle_new(u32, u32) -> u32),
+        entry!(0x0042_f760, arrays::actor_cause_handle_drop(u32)),
+        entry!(0x0042_f780, arrays::actor_cause_assign(u32, u32) -> u32),
+        entry!(0x0042_f7d0, arrays::navmesh_array_with(u32, u32) -> u32),
+        entry!(0x0042_f800, arrays::navmesh_array_new(u32) -> u32),
+        entry!(0x0042_f830, arrays::navmesh_array_drop(u32)),
+        entry!(0x0042_f850, arrays::navmesh_array_add(u32, u32) -> u32),
+        entry!(0x0042_f8a0, arrays::navmesh_array_remove_at(u32, u32, u8)),
+        entry!(0x0042_f9c0, arrays::navmesh_array_clear(u32, u8)),
+        entry!(0x0042_fa20, arrays::navmesh_ptr_copy_new(u32, u32) -> u32),
+        entry!(0x0042_fa40, arrays::navmesh_ptr_drop(u32)),
+        entry!(0x0042_fa60, arrays::navmesh_ptrs_new(u32, u32, u32)),
+        entry!(0x0042_fb00, arrays::navmesh_ptr_null(u32) -> u32),
+        entry!(0x0042_fb20, arrays::navmesh_ptrs_drop(u32, u32, u32)),
+        entry!(0x0042_fb60, arrays::move_words(u32, u32, u32, u32)),
+        entry!(0x0042_fc00, arrays::reallocate_buffer(u32, u32, u32)),
+        entry!(0x0042_fcb0, arrays::navmesh_array_init(u32, u32, u32)),
+        entry!(0x0042_fd40, arrays::navmesh_ptr_copy(u32, u32) -> u32),
+        entry!(0x0042_fd70, arrays::navmesh_ptr_set(u32, u32) -> u32),
+        entry!(0x0042_fda0, arrays::navmesh_ptr_release(u32)),
+        entry!(0x0042_fdc0, arrays::navmesh_ptr_assign(u32, u32) -> u32),
+        entry!(0x0042_fe10, arrays::refr_map_base_init(u32, u32) -> u32),
+        entry!(0x0042_fe80, arrays::refr_map_drop(u32)),
+        entry!(0x0042_fee0, arrays::refr_map_base_drop(u32)),
+        entry!(0x0042_ff10, arrays::navmesh_ptr_equal_of(u32, u32) -> u32),
+        entry!(0x0042_ff30, arrays::navmesh_ptr_equal(u32, u32) -> u32),
+        entry!(0x0042_ff50, arrays::bound_object_array_delete(u32, u32) -> u32),
+        entry!(0x0042_ff80, arrays::bound_object_array_drop(u32)),
+        entry!(0x0042_ffa0, arrays::navmesh_ptr_delete(u32, u32) -> u32),
+        entry!(0x0042_ffd0, arrays::refr_map_base_delete(u32, u32) -> u32),
+        entry!(0x0043_00c0, more_setters::anim_new(u32, u32) -> u32),
+        entry!(0x0043_00f0, objects::anim_delete(u32, u32) -> u32),
+        entry!(0x0043_0120, objects::anim_drop(u32)),
+        entry!(0x0043_01b0, objects::sequence_word(u32, i32) -> u16),
+        entry!(0x0043_0200, objects::limbs_new(u32) -> u32),
+        entry!(0x0043_02a0, objects::limbs_delete(u32, u32) -> u32),
+        entry!(0x0043_02d0, objects::limbs_drop(u32)),
+        entry!(0x0043_0390, objects::limb_delete(u32, u32) -> u32),
+        entry!(0x0043_03c0, objects::limb_drop(u32)),
+        entry!(0x0043_03e0, objects::limbs_dismembered(u32, u8) -> bool),
+        entry!(0x0043_0410, objects::limbs_dismember(u32, u32, u8, u8)),
+        entry!(0x0043_05f0, objects::limbs_set_removed(u32, u32, u8)),
+        entry!(0x0043_0660, objects::limbs_identical(u32, u32) -> bool),
+        entry!(0x0043_0780, objects::starting_position_new(u32, u32) -> u32),
+        entry!(0x0043_0830, objects::angles_of(u32) -> u32),
+        entry!(0x0043_0850, objects::starting_position_compare(u32, u32) -> bool),
+        entry!(0x0043_08c0, objects::type_49_new(u32) -> u32),
+        entry!(0x0043_08f0, objects::light_new(u32, u32) -> u32),
+        entry!(0x0043_0920, objects::light_delete(u32, u32) -> u32),
+        entry!(0x0043_0950, objects::light_drop(u32)),
+        entry!(0x0043_09e0, objects::lock_level(u32, u32) -> i32),
+        entry!(0x0043_0a10, objects::lock_base_level(u32, u32) -> i32),
+        entry!(0x0043_0a90, objects::lock_set_locked(u32, bool)),
+        entry!(0x0043_0ae0, objects::lock_is_broken(u32) -> bool),
+        entry!(0x0043_0b40, objects::lock_bracket(i32) -> i32),
+        entry!(0x0043_0bc0, objects::lock_bracket_value(u32) -> i32),
+        entry!(0x0043_0c70, objects::lock_new(u32, u32) -> u32),
+        entry!(0x0043_0ca0, objects::lock_drop(u32)),
+        entry!(0x0043_0ce0, objects::lock_compare(u32, u32) -> bool),
+        entry!(0x0043_0dd0, objects::follower_new(u32) -> u32),
+        entry!(0x0043_0e70, objects::follower_delete(u32, u32) -> u32),
+        entry!(0x0043_0ea0, objects::follower_drop(u32)),
+        entry!(0x0043_0f30, objects::guarded_new(u32) -> u32),
+        entry!(0x0043_0fa0, objects::guarded_delete(u32, u32) -> u32),
+        entry!(0x0043_0fd0, objects::guarded_drop(u32)),
+        entry!(0x0043_1030, objects::guarded_compare(u32, u32) -> bool),
+        entry!(0x0043_10d0, objects::guarded_add_guard(u32, u32)),
+        entry!(0x0043_1120, objects::guarded_notify(u32, u32, u32)),
+        entry!(0x0043_11f0, objects::type_2e_new(u32) -> u32),
+        entry!(0x0043_1230, objects::teleport_new(u32, u32) -> u32),
+        entry!(0x0043_1260, objects::teleport_drop(u32)),
+        entry!(0x0043_12f0, objects::teleport_compare(u32, u32) -> bool),
+        entry!(0x0043_1360, objects::map_marker_new(u32, u32) -> u32),
+        entry!(0x0043_1390, objects::map_marker_delete(u32, u32) -> u32),
+        entry!(0x0043_13c0, objects::map_marker_drop(u32)),
+        entry!(0x0043_1450, objects::map_marker_compare(u32, u32) -> bool),
+        entry!(0x0043_14c0, objects::audio_marker_new(u32, u32) -> u32),
+        entry!(0x0043_14f0, objects::audio_marker_delete(u32, u32) -> u32),
+        entry!(0x0043_1520, objects::audio_marker_drop(u32)),
+        entry!(0x0043_15b0, objects::audio_marker_compare(u32, u32) -> bool),
+        entry!(0x0043_1620, objects::audio_buoy_new(u32, u32) -> u32),
+        entry!(0x0043_1650, objects::audio_buoy_delete(u32, u32) -> u32),
+        entry!(0x0043_1680, objects::audio_buoy_drop(u32)),
+        entry!(0x0043_1710, objects::audio_buoy_compare(u32, u32) -> bool),
+        entry!(0x0043_1780, objects::action_new(u32) -> u32),
+        entry!(0x0043_17c0, objects::action_compare(u32, u32) -> bool),
+        entry!(0x0043_1830, objects::container_changes_new(u32, u32) -> u32),
+        entry!(0x0043_1860, objects::container_changes_delete(u32, u32) -> u32),
+        entry!(0x0043_1890, objects::container_changes_drop(u32)),
+        entry!(0x0043_1920, objects::inventory_changes_delete(u32, u32) -> u32),
+        entry!(0x0043_1950, objects::original_reference_new(u32, u32) -> u32),
+        entry!(0x0043_1980, objects::original_reference_delete(u32, u32) -> u32),
+        entry!(0x0043_19b0, objects::original_reference_drop(u32)),
+        entry!(0x0043_19d0, objects::original_reference_compare(u32, u32) -> bool),
+        entry!(0x0043_1a40, objects::ownership_new(u32, u32) -> u32),
+        entry!(0x0043_1a70, objects::ownership_compare(u32, u32) -> bool),
+        entry!(0x0043_1ae0, objects::global_new(u32, u32) -> u32),
+        entry!(0x0043_1b10, objects::global_compare(u32, u32) -> bool),
+        entry!(0x0043_1b80, objects::rank_new(u32, u32) -> u32),
+        entry!(0x0043_1bb0, objects::rank_compare(u32, u32) -> bool),
+        entry!(0x0043_1c20, objects::count_new(u32, u32) -> u32),
+        entry!(0x0043_1c50, objects::count_compare(u32, u32) -> bool),
+        entry!(0x0043_1cc0, objects::leveled_item_compare(u32, u32) -> bool),
+        entry!(0x0043_1d10, objects::health_new(u32, u32) -> u32),
+        entry!(0x0043_1d40, objects::health_compare(u32, u32) -> bool),
+        entry!(0x0043_1db0, objects::health_perc_compare(u32, u32) -> bool),
+        entry!(0x0043_1e20, objects::uses_new(u32, u8) -> u32),
+        entry!(0x0043_1e50, objects::uses_compare(u32, u32) -> bool),
+        entry!(0x0043_1ec0, objects::time_left_new(u32, u32) -> u32),
+        entry!(0x0043_1ef0, objects::time_left_compare(u32, u32) -> bool),
+        entry!(0x0043_1f60, objects::charge_new(u32, u32) -> u32),
+        entry!(0x0043_1f90, objects::charge_compare(u32, u32) -> bool),
+        entry!(0x0043_2000, objects::script_new(u32, u32) -> u32),
+        entry!(0x0043_2040, objects::script_drop(u32)),
+        entry!(0x0043_20d0, objects::script_compare(u32, u32) -> bool),
+        entry!(0x0043_2140, objects::weapon_mod_flags_compare(u32, u32) -> bool),
+        entry!(0x0043_21b0, objects::modding_item_compare(u32, u32) -> bool),
+        entry!(0x0043_2220, objects::scale_new(u32, u32) -> u32),
+        entry!(0x0043_2250, objects::scale_compare(u32, u32) -> bool),
+        entry!(0x0043_22c0, objects::ghost_new(u32) -> u32),
+        entry!(0x0043_22f0, objects::worn_new(u32) -> u32),
+        entry!(0x0043_2320, objects::worn_left_new(u32) -> u32),
+        entry!(0x0043_2350, objects::cannot_wear_new(u32) -> u32),
+        entry!(0x0043_2380, objects::hot_key_new(u32, u8) -> u32),
+        entry!(0x0043_23b0, objects::topic_drop(u32)),
+        entry!(0x0043_2440, objects::topic_delete(u32, u32) -> u32),
+        entry!(0x0043_2470, objects::topic_new(u32, u32) -> u32),
+        entry!(0x0043_24a0, objects::topic_new_empty(u32) -> u32),
+        entry!(0x0043_2540, objects::hot_key_compare(u32, u32) -> bool),
+        entry!(0x0043_25b0, objects::seed_new(u32, u8) -> u32),
+        entry!(0x0043_25e0, objects::seed_compare(u32, u32) -> bool),
+        entry!(0x0043_2650, objects::start_location_new(u32) -> u32),
+        entry!(0x0043_26c0, objects::start_location_at(u32, u32, u32, u32, u32) -> u32),
+        entry!(0x0043_2770, objects::start_location_compare(u32, u32) -> bool),
+        entry!(0x0043_27e0, objects::reference_pointer_new(u32, u32) -> u32),
+        entry!(0x0043_2810, objects::package_new(u32) -> u32),
+        entry!(0x0043_2870, objects::package_new_with(u32, u32, u32, u32, u8, u8, u8) -> u32),
+        entry!(0x0043_28d0, objects::trespass_new(u32, u32) -> u32),
+        entry!(0x0043_2900, objects::trespass_drop(u32)),
+        entry!(0x0043_29d0, objects::crime_list_new(u32) -> u32),
+        entry!(0x0043_2a70, objects::crime_list_delete(u32, u32) -> u32),
+        entry!(0x0043_2aa0, objects::crime_list_new_with(u32, u32) -> u32),
+        entry!(0x0043_2b50, objects::crime_list_drop(u32)),
+        entry!(0x0043_2be0, objects::leveled_item_new(u32, u32) -> u32),
+        entry!(0x0043_2c20, objects::persistent_cell_new(u32, u32) -> u32),
+        entry!(0x0043_2c60, objects::persistent_cell_delete(u32, u32) -> u32),
+        entry!(0x0043_2c90, objects::persistent_cell_drop(u32)),
+        entry!(0x0055_5bc0, more_setters::seen_data_at_28(u32) -> u32),
+        entry!(0x0056_9140, more_setters::lock_data_at_44(u32) -> u32),
     ]
 }
 
@@ -607,8 +843,12 @@ const VTABLE_BS_EXTRA_DATA: u32 = 0x0101_4210;
 /// `operator new` (`cdecl(size)`) and `operator delete` (`cdecl(block)`).
 const OPERATOR_NEW: u32 = 0x0040_1000;
 const OPERATOR_DELETE: u32 = 0x0040_1030;
-/// The constructor of an empty `BSSimpleList` (two null words, `thiscall(list)`).
-const SIMPLE_LIST_NEW: u32 = 0x0096_a2d0;
+/// An empty `BSSimpleList` made at `at`: its constructor (`0096a2d0`) in place, two null words.
+#[inline]
+fn simple_list_init(e: &mut Engine, at: u32) {
+    e.mem.set_u32(at, 0);
+    e.mem.set_u32(at.wrapping_add(4), 0);
+}
 
 /// The extra data lock taken (`0040fbf0`) under `name`.
 #[inline]

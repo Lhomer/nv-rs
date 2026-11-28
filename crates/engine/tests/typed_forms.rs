@@ -23,7 +23,8 @@ use engine_core::typed::diff::{Diff, Input};
 use engine_typed::crt::CRT;
 use engine_typed::forms::{
     actor_base, actor_base_data, ai_form, animation, attributes, conditions, debug_string, object,
-    package_data, package_list, queued_maps, schedule, std_exceptions, tesform, word_vector, FORMS,
+    package, package_data, package_flags, package_list, package_place, package_save,
+    package_target, queued_maps, schedule, std_exceptions, tesform, word_vector, FORMS,
 };
 use engine_typed::pathing::PATHING;
 
@@ -7718,7 +7719,7 @@ fn ob_scaled_model_file_name() {
 // (`package_data`) and the condition lists (`conditions`) ----
 
 /// The package world's calendar and answers: the calendar's month, day, day of the week and hour
-/// (`f32` bits), the days in a month, the interface's target and a package target's reference.
+/// (`f32` bits), the days in a month and the interface's target.
 const PK_STATE: u32 = 0x0300_7300;
 const PK_MONTH: u32 = PK_STATE;
 const PK_DAY: u32 = PK_STATE + 4;
@@ -7726,7 +7727,6 @@ const PK_DAY_OF_WEEK: u32 = PK_STATE + 8;
 const PK_HOUR: u32 = PK_STATE + 0xc;
 const PK_DAYS: u32 = PK_STATE + 0x10;
 const PK_TARGET: u32 = PK_STATE + 0x14;
-const PK_TARGET_REFERENCE: u32 = PK_STATE + 0x18;
 /// The forms the form map's lookup finds, by an id's low three bits (0: none found).
 const PK_FORMS: u32 = PK_STATE + 0x40;
 /// The packages' and the processes' vtables; each slot's stand-in sits at `PK_FN + slot`.
@@ -7736,23 +7736,23 @@ const PK_FN: u32 = 0x00ff_8000;
 const TYPE_TES_PACKAGE: u32 = 0x0118_46a0;
 const TYPE_ACTOR: u32 = 0x0118_46d4;
 const PACKAGE_FORM_TYPE: u8 = 0x49;
-/// A package's fields (the exe's), then the answers the test keeps in it: whether it may run for a
-/// reference (its slot 0x138), its conditions' answer, the per-actor test's, the flag test's bits
-/// (bit n answering the test with n), its type and the run-once-a-day list's answer.
+/// A package's fields (the exe's: procedure type, flags, type, target, schedule), then the answers
+/// the test keeps in it for callees it doubles: whether it may run for a reference (its slot
+/// 0x138), its conditions' answer and the run-once-a-day list's.
 const PK_PROCEDURE: u32 = 0x18;
 const PK_FLAGS: u32 = 0x1c;
+const PK_PACK_TYPE: u32 = 0x20;
 const PK_TARGET_AT: u32 = 0x30;
 const PK_SCHEDULE: u32 = 0x38;
 const PK_MAY_RUN: u32 = 0x60;
 const PK_HOLDS: u32 = 0x61;
-const PK_ACTOR_TEST: u32 = 0x62;
-const PK_FLAG_TESTS: u32 = 0x63;
-const PK_TYPE: u32 = 0x64;
 const PK_RUN_ONCE: u32 = 0x68;
 /// A reference's process (the exe's), then the test's current package and procedure value.
 const REF_PROCESS: u32 = 0x68;
 const REF_CURRENT: u32 = 0x70;
 const REF_VALUE: u32 = 0x74;
+/// The byte a process's slot 0x11c answers (the missed packages' per-actor test).
+const PROCESS_ALLOWS: u32 = 0x20;
 
 /// The one-line bodies of other classes the package functions do in place (see their module
 /// comments): left out of the translations' calls, with no double, as [`IN_PLACE`] (which has the
@@ -7782,6 +7782,16 @@ const PK_IN_PLACE: &[u32] = &[
     0x0040_3550, // its setter
     0x0084_e3a0, // its word at +0xc
     0x0041_fd00, // its setter
+    0x0041_ca90, // a package's type (the procedure type's calculation)
+    0x0051_9b00, // a target's type
+    0x0068_0020, // its reference
+    0x0068_0050, // object
+    0x0068_0080, // object type
+    0x007a_f430, // a reference's base form
+    0x0045_4b70, // a location's radius test
+    0x0067_f390, // its reference
+    0x0067_f430, // object
+    0x0067_f480, // object type
 ];
 /// The family's own one-line bodies its callers do in place: listed only in the callers' tests.
 const PK_OWN_IN_PLACE: &[u32] = &[
@@ -7793,17 +7803,12 @@ const PK_OWN_IN_PLACE: &[u32] = &[
     0x0067_ad20, // TESPackageData's constructor
     0x0067_ad70, // its destructor
     0x0067_c490, // the patrol data's destructor
+    0x0067_2dd0, // a package's second location
 ];
 /// The typed calls into families these tests don't name, doubles on both sides: a reference's
-/// current package and a package's type (`ai_queries`), the run-once-a-day test (`extra_data`), the
+/// current package (`ai_queries`), the run-once-a-day test (`extra_data`), the
 /// calendar's day (`ai`) and the interface's target (`interface`).
-const PK_BY_ADDRESS: &[u32] = &[
-    0x0093_44a0,
-    0x0041_ca90,
-    0x0041_d8c0,
-    0x0086_7d60,
-    0x0070_3180,
-];
+const PK_BY_ADDRESS: &[u32] = &[0x0093_44a0, 0x0041_d8c0, 0x0086_7d60, 0x0070_3180];
 
 /// The world plus what the package functions reach: the form map, the packages' and processes'
 /// slots, an owner's name slot, and the doubles of their callees by address.
@@ -7825,7 +7830,7 @@ fn package_world(e: &mut Engine) {
     for slot in [0x10, 0x130, 0x138] {
         e.mem.set_u32(PK_VTABLE + slot, PK_FN + slot);
     }
-    for slot in [0x30, 0x34, 0x38, 0x128, 0x59c, 0x5a8] {
+    for slot in [0x30, 0x34, 0x38, 0x11c, 0x128, 0x59c, 0x5a8] {
         e.mem.set_u32(PROCESS_VTABLE + slot, PK_FN + slot);
     }
     e.register(PK_FN + 0x10, |_, _| ret(0));
@@ -7837,6 +7842,9 @@ fn package_world(e: &mut Engine) {
     e.register(PK_FN + 0x34, |e, a| ret(e.mem.u32(a[0] + 0x14)));
     e.register(PK_FN + 0x38, |e, a| ret(e.mem.u32(a[0] + 0x18)));
     e.register(PK_FN + 0x128, |e, a| ret(e.mem.u32(a[0] + 0x1c)));
+    e.register(PK_FN + 0x11c, |e, a| {
+        ret(u32::from(e.mem.u8(a[0] + PROCESS_ALLOWS)))
+    });
     e.register(PK_FN + 0x59c, |_, _| ret(0));
     e.register(PK_FN + 0x5a8, |_, _| ret(0));
     // The owner's name: a text of its own into the string handed.
@@ -7844,9 +7852,6 @@ fn package_world(e: &mut Engine) {
     e.register(VT_FN + 0x90, |e, a| {
         e.mem.set_u32(a[1], 0x0101_0090);
         ret(0)
-    });
-    e.register(0x0067_8d40, |e, a| {
-        ret(u32::from(e.mem.u8(a[0] + PK_FLAG_TESTS) >> (a[1] & 7) & 1))
     });
     e.register(0x0086_7d20, |e, _| ret(e.mem.u32(PK_MONTH)));
     e.register(0x0086_7d60, |e, _| ret(e.mem.u32(PK_DAY)));
@@ -7860,11 +7865,13 @@ fn package_world(e: &mut Engine) {
         }
     });
     e.register(0x0093_44a0, |e, a| ret(e.mem.u32(a[0] + REF_CURRENT)));
-    e.register(0x0041_ca90, |e, a| ret(e.mem.u32(a[0] + PK_TYPE)));
+    // A package's type: its signed byte, as the procedure type's calculation reads it in place.
+    e.register(0x0041_ca90, |e, a| {
+        ret(i32::from(e.mem.i8(a[0] + PK_PACK_TYPE)) as u32)
+    });
     e.register(0x0041_d8c0, |e, a| {
         ret(u32::from(e.mem.u8(a[1] + PK_RUN_ONCE)))
     });
-    e.register(0x0068_0020, |e, _| ret(e.mem.u32(PK_TARGET_REFERENCE)));
     e.register(0x0068_0c30, |e, a| {
         ret(u32::from(e.mem.u8(a[0] - 0x40 + PK_HOLDS)))
     });
@@ -7877,9 +7884,6 @@ fn package_world(e: &mut Engine) {
         } else {
             e.mem.u32(a[0] + REF_VALUE)
         })
-    });
-    e.register(0x0067_7760, |e, a| {
-        ret(u32::from(e.mem.u8(a[0] + PK_ACTOR_TEST)))
     });
     // The output list's test: whether a node holds the package the word points at.
     e.register(0x005f_65d0, |e, a| {
@@ -7894,11 +7898,6 @@ fn package_world(e: &mut Engine) {
         ret(0)
     });
     e.register(0x004b_10d0, |e, _| ret(e.mem.u32(PK_DAYS)));
-    // The procedure type's calculation stores the value it is given.
-    e.register(0x0067_77b0, |e, a| {
-        e.mem.set_u32(a[0] + PK_PROCEDURE, a[1]);
-        ret(0)
-    });
     for addr in [
         0x005a_c750,
         0x0042_2690,
@@ -7976,8 +7975,10 @@ fn pick<T: Copy>(seed: u32, k: u32, from: &[T]) -> T {
 /// "any" or a value, and a duration.
 fn set_schedule(e: &mut Engine, schedule: u32, seed: u32) {
     e.mem.set_u8(schedule, pick(seed, 1, &[0xff, 0, 4, 11]));
-    e.mem
-        .set_u8(schedule + 1, pick(seed, 2, &[0xff, 0, 3, 4, 6]));
+    e.mem.set_u8(
+        schedule + 1,
+        pick(seed, 2, &[0xff, 0, 3, 4, 6, 7, 8, 9, 10]),
+    );
     e.mem
         .set_u8(schedule + 2, pick(seed, 3, &[0, 1, 14, 15, 30, 0xff]));
     e.mem.set_u8(schedule + 3, pick(seed, 4, &[0xff, 0, 7, 22]));
@@ -8001,20 +8002,38 @@ fn package(e: &mut Engine, seed: u32) -> u32 {
     let flags = pick(seed, 7, &[0, 4, 0x400, 0x8000, 0x404, 0x8004, 0xffff_ffff]);
     e.mem.set_u32(p + PK_FLAGS, flags);
     set_schedule(e, p + PK_SCHEDULE, seed);
-    e.mem
-        .set_u32(p + PK_TARGET_AT, pick(seed, 8, &[0, 0x0101_0300]));
-    for (k, at) in [
-        (9, PK_MAY_RUN),
-        (10, PK_HOLDS),
-        (11, PK_ACTOR_TEST),
-        (12, PK_RUN_ONCE),
-    ] {
+    let kind = pick(seed, 14, &[0u8, 1, 2]);
+    e.mem.set_u8(p + PK_PACK_TYPE, kind);
+    // Types 1 and 2 always have a target (without one their procedure type would be -1).
+    let target = if kind == 0 && pick(seed, 8, &[true, false]) {
+        0
+    } else {
+        pk_target(e, seed)
+    };
+    e.mem.set_u32(p + PK_TARGET_AT, target);
+    for (k, at) in [(9, PK_MAY_RUN), (10, PK_HOLDS), (12, PK_RUN_ONCE)] {
         e.mem.set_u8(p + at, pick(seed, k, &[0u8, 1, 1]));
     }
-    e.mem
-        .set_u8(p + PK_FLAG_TESTS, pick(seed, 13, &[0u8, 1, 2, 3]));
-    e.mem.set_u32(p + PK_TYPE, pick(seed, 14, &[0u32, 1, 2]));
     p
+}
+
+/// A package's target from `seed` (`PackageTarget`, 0x10 bytes): type 0 holding a reference of its
+/// own whose base form is of type 0x15, 0x2a or 0x30, or type 2 holding an object type (0xe, 6,
+/// 0x10 or 0xf), which the procedure type's calculation reads.
+fn pk_target(e: &mut Engine, seed: u32) -> u32 {
+    let t = e.mem.alloc(0x10);
+    if pick(seed, 15, &[true, false, false]) {
+        let base = e.mem.alloc(0x40);
+        e.mem
+            .set_u8(base + 4, pick(seed, 16, &[0x15u8, 0x2a, 0x30]));
+        let reference = e.mem.alloc(0x80);
+        e.mem.set_u32(reference + 0x20, base);
+        e.mem.set_u32(t + 4, reference);
+    } else {
+        e.mem.set_u8(t, 2);
+        e.mem.set_u32(t + 4, pick(seed, 16, &[0xe, 6, 0x10, 0xf]));
+    }
+    t
 }
 
 /// A package that may run at any time: any month, day and hour, its conditions holding.
@@ -8026,7 +8045,6 @@ fn package_any_time(e: &mut Engine, seed: u32) -> u32 {
     }
     e.mem.set_u8(p + PK_MAY_RUN, 1);
     e.mem.set_u8(p + PK_HOLDS, 1);
-    e.mem.set_u8(p + PK_ACTOR_TEST, 1);
     p
 }
 
@@ -8057,6 +8075,7 @@ fn process(e: &mut Engine, day: u32, month: u32, object: u32) -> u32 {
     e.mem.set_u32(p + 0x14, month);
     e.mem.set_u32(p + 0x18, 2281);
     e.mem.set_u32(p + 0x1c, object);
+    e.mem.set_u8(p + PROCESS_ALLOWS, 1);
     p
 }
 
@@ -8375,7 +8394,7 @@ fn pk_find_current_package() {
             2 => pk_reference(e, items.first().copied().unwrap_or(0), 3, 4),
             _ => {
                 let other = package(e, 99);
-                e.mem.set_u32(other + PK_TYPE, 1);
+                e.mem.set_u8(other + PK_PACK_TYPE, 1);
                 pk_reference(e, other, 3, 4)
             }
         };
@@ -8388,7 +8407,6 @@ fn pk_find_current_package() {
             },
         );
         set_cast(e, TYPE_ACTOR, if case.word(6) != 0 { reference } else { 0 });
-        e.mem.set_u32(PK_TARGET_REFERENCE, 0x0101_0c00);
         vec![list, reference]
     })
     .run()
@@ -8444,7 +8462,6 @@ fn pk_missed_packages() {
                 e.mem.set_u8(first + PK_SCHEDULE + at as u32, byte);
             }
             e.mem.set_u32(first + PK_FLAGS, 4);
-            e.mem.set_u8(first + PK_ACTOR_TEST, 1);
         }
         let list = new_list(e, &items);
         let (day, month, calendar_month, calendar_day, hour) = PK_WALKS[case.word(2) as usize];
@@ -8459,6 +8476,10 @@ fn pk_missed_packages() {
             0
         };
         let actor = pk_reference(e, current, day, month);
+        // The actor's process passes the per-actor test, but for list 3.
+        let process = e.mem.u32(actor + REF_PROCESS);
+        e.mem
+            .set_u8(process + PROCESS_ALLOWS, u8::from(case.word(0) != 3));
         let first = items.first().copied().unwrap_or(0);
         let seeded = [first];
         let out = new_list(e, if case.word(3) != 0 { &seeded[..] } else { &[] });
@@ -8478,6 +8499,28 @@ fn pk_is_missable() {
             let p = package(e, 3);
             e.mem.set_u32(p + PK_FLAGS, case.word(0));
             vec![p]
+        })
+        .run()
+        .assert_same();
+}
+
+/// The package's day test: each schedule day selector (0 to 10, some past them, "any") on each day
+/// of the week, for today and the day before.
+#[test]
+fn pk_day_fits() {
+    Diff::new(entry!(0x0067_8d40, schedule::day_fits(u32, u8) -> bool))
+        .pk_caller()
+        .inputs(&[
+            Input::Of(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0x7f, 0x80, 0xff]),
+            Input::Of(&[0, 1, 2, 3, 4, 5, 6]),
+            Input::Of(&[0, 1, 0x80]),
+        ])
+        .setup(|e, case| {
+            package_world(e);
+            let p = package(e, 1);
+            e.mem.set_u8(p + PK_SCHEDULE + 1, case.word(0) as u8);
+            e.mem.set_u32(PK_DAY_OF_WEEK, case.word(1));
+            vec![p, case.word(2)]
         })
         .run()
         .assert_same();
@@ -9554,108 +9597,6 @@ fn wv_copy_word() {
         .assert_same();
 }
 
-/// The lock-free maps' destructor bodies the deleting destructors run (the lock-free family's:
-/// doubles here, each storing the interfaced base's vtable as the real ones end).
-const QM_BODIES: [u32; 8] = [
-    0x0044_d8f0,
-    0x0044_d9b0,
-    0x0044_da70,
-    0x0044_db30,
-    0x0044_c1e0,
-    0x0044_c3f0,
-    0x0044_dc50,
-    0x0044_cae0,
-];
-
-trait QmCases {
-    fn qm_delete(self, body: u32) -> Diff;
-}
-
-impl QmCases for Diff {
-    /// A deleting destructor whose body is `body`: a map with a vtable, and the flags.
-    fn qm_delete(self, body: u32) -> Diff {
-        self.forms()
-            .goes_by_address(&[body])
-            .inputs(&[Input::Of(WORDS)])
-            .setup(|e, case| {
-                world(e);
-                for body in QM_BODIES {
-                    e.register(body, |e, a| {
-                        e.mem.set_u32(a[0], 0x0101_7458);
-                        ret(0)
-                    });
-                }
-                let map = e.mem.alloc(0x30);
-                e.mem.set_u32(map, 0x0101_747c);
-                vec![map, case.word(0)]
-            })
-    }
-}
-
-#[test]
-fn qm_queued_reference_map_delete() {
-    Diff::new(entry!(0x0044_d8c0, queued_maps::queued_reference_map_delete(u32, u32) -> u32))
-        .qm_delete(0x0044_d8f0)
-        .run()
-        .assert_same();
-}
-
-#[test]
-fn qm_anim_idle_map_delete() {
-    Diff::new(entry!(0x0044_d980, queued_maps::anim_idle_map_delete(u32, u32) -> u32))
-        .qm_delete(0x0044_d9b0)
-        .run()
-        .assert_same();
-}
-
-#[test]
-fn qm_replacement_kf_list_map_delete() {
-    Diff::new(entry!(0x0044_da40, queued_maps::replacement_kf_list_map_delete(u32, u32) -> u32))
-        .qm_delete(0x0044_da70)
-        .run()
-        .assert_same();
-}
-
-#[test]
-fn qm_helmet_map_delete() {
-    Diff::new(entry!(0x0044_db00, queued_maps::helmet_map_delete(u32, u32) -> u32))
-        .qm_delete(0x0044_db30)
-        .run()
-        .assert_same();
-}
-
-#[test]
-fn qm_model_map_delete() {
-    Diff::new(entry!(0x0044_dbc0, queued_maps::model_map_delete(u32, u32) -> u32))
-        .qm_delete(0x0044_c1e0)
-        .run()
-        .assert_same();
-}
-
-#[test]
-fn qm_kf_model_map_delete() {
-    Diff::new(entry!(0x0044_dbf0, queued_maps::kf_model_map_delete(u32, u32) -> u32))
-        .qm_delete(0x0044_c3f0)
-        .run()
-        .assert_same();
-}
-
-#[test]
-fn qm_texture_map_delete() {
-    Diff::new(entry!(0x0044_dc20, queued_maps::texture_map_delete(u32, u32) -> u32))
-        .qm_delete(0x0044_dc50)
-        .run()
-        .assert_same();
-}
-
-#[test]
-fn qm_loaded_file_map_delete() {
-    Diff::new(entry!(0x0044_dce0, queued_maps::loaded_file_map_delete(u32, u32) -> u32))
-        .qm_delete(0x0044_cae0)
-        .run()
-        .assert_same();
-}
-
 #[test]
 fn qm_release_task() {
     Diff::new(entry!(0x0044_dd60, queued_maps::release_task(u32)))
@@ -9694,4 +9635,3478 @@ fn qm_iterator_flag_set() {
         })
         .run()
         .assert_same();
+}
+
+// A package's flag accessors (`run_0067a1b0`) and `TESPackage`'s first functions (`package.rs`).
+
+/// The flag words the package tests pick: the flags (+0x1c) and, turned, the behaviour and specific
+/// flags (+0x22, +0x24).
+/// With the bit-index words (0x5555_5555, 0x3333_3333, 0x0f0f_0f0f, 0x00ff_00ff, 0x0000_ffff) every
+/// bit reads differently across them, so a getter or setter of a neighbouring bit shows.
+const PF_WORDS: &[u32] = &[
+    0,
+    0xffff_ffff,
+    0x0f0f_0f0f,
+    0xf0f0_f0f0,
+    0x1cfe_3000,
+    0xe301_cfff,
+    0x5555_5555,
+    0x3333_3333,
+    0x00ff_00ff,
+    0x0000_ffff,
+];
+/// A setter's word: the setters read its low byte.
+const PF_BYTES: &[u32] = &[0, 1, 0x80, 0xff, 0x100];
+/// The package types: none, the plain ones, the data types, the dialogue and use weapon types.
+const PF_TYPES: &[u32] = &[
+    0xff, 0, 1, 2, 3, 4, 7, 8, 9, 0xc, 0xd, 0xe, 0xf, 0x10, 0x11, 0x1c,
+];
+const PF_SEEDS: &[u32] = &[0, 1, 2, 3, 4, 5, 6, 7];
+/// The data objects' vtable (slot 0 their deleting destructor's double) and that double.
+const PF_DATA_VTABLE: u32 = 0x0300_7c00;
+const PF_FN: u32 = 0x00ff_9000;
+/// A package's reference count (its last word), from the seed.
+const PF_COUNT_AT: u32 = 0x7c;
+/// The subclasses' constructors `CreatePackage` calls by address.
+const PF_SUBCLASSES: [u32; 7] = [
+    0x009e_dbc0,
+    0x0097_d3a0,
+    0x009e_c5d0,
+    0x009f_0e00,
+    0x009f_91b0,
+    0x009f_72f0,
+    0x009e_d030,
+];
+
+/// The one-line bodies of other classes the package functions do in place (see their module
+/// comments): left out of the translations' calls, with no double.
+const PF_IN_PLACE: &[u32] = &[
+    0x0041_ca90, // a package's type
+    0x0055_b980, // its location
+    0x0067_1d10, // its target
+    0x0096_11e0, // its procedure type
+    0x0084_e3a0, // the form's id
+    0x0046_9860, // the created-id test
+    0x0051_9b00, // a target's type
+    0x0044_ddc0, // its value
+    0x0067_ff70, // its constructor
+    0x0067_8ca0, // a location's type
+    0x0067_f030, // its constructor
+    0x0044_1b00, // the flag 0x0020_0000's getter
+    0x0067_33e0, // the word at +0x48's getter
+    0x0067_3400, // and setter
+    0x0040_13e0, // a form's flag 8 test
+    0x0087_eaa0, // a package's conditions
+    0x005f_36f0, // its idle collection
+    0x0041_fd00, // an event action's kind setter
+    0x0068_0020, // a target's reference
+    0x0084_d030, // its radius (a float)
+    0x0067_ad20, // `TESPackageData`'s constructor (the family's, done in place by the data
+                 // classes' constructors, whose translations call it)
+];
+/// The family's own bodies its callers do in place (one-line flag tests and setters, the second
+/// location's read): listed only in the callers' tests.
+const PF_OWN_IN_PLACE: &[u32] = &[
+    0x0067_4d20,
+    0x0067_1a20,
+    0x0067_1a70,
+    0x0067_1ad0,
+    0x0067_1b30,
+    0x0067_1b90,
+    0x0067_1bf0,
+    0x0067_1c50,
+    0x0067_1cb0,
+    0x0067_2dd0,
+];
+
+/// The flag accessors the copy (`0067a1b0`) does in place: listed only in its test.
+const PF_ACCESSORS: &[u32] = &[
+    0x0067_a380,
+    0x0067_a3a0,
+    0x0067_a3f0,
+    0x0067_a410,
+    0x0067_a460,
+    0x0067_a480,
+    0x0067_a4a0,
+    0x0067_a4f0,
+    0x0067_a510,
+    0x0067_a560,
+    0x0067_a580,
+    0x0067_a5d0,
+    0x0067_a5f0,
+    0x0067_a640,
+    0x0067_a690,
+    0x0067_a6b0,
+    0x0067_a700,
+    0x0067_a720,
+    0x0067_a770,
+    0x0067_a790,
+    0x0067_a7e0,
+    0x0067_a800,
+    0x0067_a850,
+    0x0067_a870,
+    0x0067_a8d0,
+    0x0067_a8f0,
+    0x0067_a950,
+    0x0067_a970,
+    0x0067_a9d0,
+    0x0067_a9f0,
+    0x0067_aa50,
+    0x0067_aa70,
+    0x0067_aad0,
+    0x0067_aaf0,
+    0x0067_ab50,
+    0x0067_ab70,
+    0x0067_abd0,
+    0x0067_abf0,
+    0x0067_ac50,
+    0x0067_ac70,
+];
+
+/// The package functions' callees by address, as doubles that leave a mark: the type table, the
+/// data objects' deleting destructor, the schedule's setter, the location's and target's deleting
+/// destructors, copies and type setter, the use weapon data's and the subclasses' constructors, the
+/// assert, and the place functions' world (`GetAcquireRadius` takes the own location's radius).
+fn pf_doubles(e: &mut Engine) {
+    e.map(0x0119_b000, 0x1000);
+    // The dialogue data's starting `fFov` (100.0), which its constructor reads.
+    e.map(0x0101_6000, 0x1000);
+    e.mem.set_u32(0x0101_6410, 0x42c8_0000);
+    for k in 0..0x400 {
+        e.mem.set_u32(0x0119_b000 + 4 * k, 0x0101_0000 + k);
+    }
+    e.mem.set_u32(PF_DATA_VTABLE, PF_FN);
+    e.register(PF_FN, |e, a| {
+        e.mem.set_u32(a[0], 0x0dea_d000 | a[1]);
+        ret(a[0])
+    });
+    e.register(0x0067_3180, |e, a| {
+        e.mem.set_u32(a[0] + 0x38, 0x5c00_0000 | a[1]);
+        ret(0)
+    });
+    e.register(0x0067_0b30, |e, a| {
+        e.mem.set_u32(a[0] + 8, 0xdead_0000 | a[1]);
+        ret(a[0])
+    });
+    e.register(0x0067_f4d0, |e, a| {
+        for k in 0..3 {
+            let w = e.mem.u32(a[1] + 4 * k);
+            e.mem.set_u32(a[0] + 4 * k, w ^ a[2] ^ 0x0101);
+        }
+        ret(a[0])
+    });
+    e.register(0x007b_3fa0, |e, a| {
+        e.mem.set_u32(a[0] + 0xc, 0xdead_0000 | a[1]);
+        ret(a[0])
+    });
+    e.register(0x0067_caa0, |e, a| {
+        e.mem.set_u32(a[0], PF_DATA_VTABLE);
+        e.mem.set_u32(a[0] + 8, 0);
+        ret(a[0])
+    });
+    for constructor in PF_SUBCLASSES {
+        e.register(constructor, |e, a| {
+            e.mem.set_u32(a[0], VTABLE);
+            e.mem.set_u8(a[0] + 0x20, 0xff);
+            for at in [0x24, 0x28, 0x2c, 0x30] {
+                e.mem.set_u32(a[0] + at, 0);
+            }
+            ret(a[0])
+        });
+    }
+    e.register(0x00aa_fb90, |_, _| ret(0));
+    // The place functions' world: `GetAcquireRadius` reaches the own location's radius (`00676280`).
+    pl_doubles(e);
+}
+
+fn pf_world(e: &mut Engine) {
+    world(e);
+    // The exe's 0.0 the acquire radius is compared with.
+    e.map(0x0101_2000, 0x1000);
+    e.mem.set_f64(0x0101_2060, 0.0);
+    pf_doubles(e);
+}
+
+/// A location (`PackageLocation`, 0xc bytes): its type byte from `seed`.
+fn pf_location(e: &mut Engine, seed: u32) -> u32 {
+    let l = e.mem.alloc(0xc);
+    let kind = pick(seed, 20, &[0u32, 3, 7, 0xff]);
+    e.mem.set_u32(l, kind);
+    e.mem.set_u32(l + 4, mix(seed, 21));
+    // The types 0 and 3 resolve to the reference at +8 (`00676280`): none here.
+    let held = if kind == 0 || kind == 3 {
+        0
+    } else {
+        mix(seed, 22)
+    };
+    e.mem.set_u32(l + 8, held);
+    l
+}
+
+/// A target (`PackageTarget`, 0x10 bytes): its type byte, value and radius from `seed`.
+fn pf_target(e: &mut Engine, seed: u32) -> u32 {
+    let t = e.mem.alloc(0x10);
+    e.mem.set_u32(t, pick(seed, 23, &[0u32, 1, 2, 3]));
+    e.mem.set_u32(t + 4, mix(seed, 24));
+    e.mem.set_u32(
+        t + 8,
+        pick(seed, 25, &[0, 5, 0xffff_ffff, 0x8000_0000, 0x7fff_ffff]),
+    );
+    e.mem.set_u32(
+        t + 0xc,
+        pick(
+            seed,
+            26,
+            &[
+                0,
+                0x4020_0000,
+                0xbf80_0000,
+                0x7f80_0001,
+                0x7fc0_0000,
+                0x8000_0000,
+                1,
+            ],
+        ),
+    );
+    t
+}
+
+/// A package of type `kind`, the rest from `seed`: its id (created or not), procedure type, flag
+/// words, a data object (each of its three location words a location or none, its bytes), a
+/// location, a target and the count `00676280`'s double answers.
+fn pf_package(e: &mut Engine, kind: u32, seed: u32) -> u32 {
+    let p = e.mem.alloc(0x80);
+    e.mem.set_u32(p, VTABLE);
+    e.mem.set_u8(p + 4, PACKAGE_FORM_TYPE);
+    e.mem.set_u32(
+        p + 0xc,
+        pick(
+            seed,
+            1,
+            &[0x0001_2345, 0xff00_0000, 0xfeff_ffff, 0xff12_3456],
+        ),
+    );
+    e.mem.set_u32(
+        p + PK_PROCEDURE,
+        pick(seed, 2, &[0xffff_ffff, 0x1c, 2, 3, 0x1a, 5]),
+    );
+    e.mem.set_u32(p + PK_FLAGS, pick(seed, 3, PF_WORDS));
+    e.mem
+        .set_u32(p + 0x22, pick(seed, 4, PF_WORDS).rotate_left(5));
+    e.mem.set_u8(p + 0x20, kind as u8);
+    if pick(seed, 5, &[0, 1, 1]) != 0 {
+        let data = e.mem.alloc(0x24);
+        e.mem.set_u32(data, PF_DATA_VTABLE);
+        for (k, at) in [(6, 4), (7, 8), (8, 0xc)] {
+            let location = if pick(seed, k, &[0, 1, 1]) != 0 {
+                pf_location(e, seed ^ k)
+            } else {
+                0
+            };
+            e.mem.set_u32(data + at, location);
+        }
+        e.mem.set_u32(data + 0x10, mix(seed, 9));
+        e.mem.set_u32(data + 0x18, mix(seed, 10));
+        e.mem.set_u32(p + 0x28, data);
+    }
+    if pick(seed, 11, &[0, 1, 1]) != 0 {
+        let location = pf_location(e, seed ^ 0x11);
+        e.mem.set_u32(p + 0x2c, location);
+    }
+    if pick(seed, 12, &[0, 1, 1]) != 0 {
+        let target = pf_target(e, seed);
+        e.mem.set_u32(p + PK_TARGET_AT, target);
+    }
+    e.mem.set_u32(
+        p + PF_COUNT_AT,
+        pick(seed, 13, &[0, 7, 0x0100_0001, 0xffff_ffff, 0x8000_0001]),
+    );
+    p
+}
+
+/// A package holding only flag words: the flags `word`, the behaviour and specific flags turned.
+fn pf_flags(e: &mut Engine, word: u32) -> u32 {
+    let p = e.mem.alloc(0x80);
+    e.mem.set_u32(p + PK_FLAGS, word);
+    e.mem.set_u32(p + 0x22, word.rotate_left(5));
+    p
+}
+
+/// The package functions' shared cases, as steps of the `Diff` chain.
+trait PfCases {
+    fn pf(self) -> Diff;
+    fn pf_caller(self) -> Diff;
+    fn pf_getter(self) -> Diff;
+    fn pf_setter(self) -> Diff;
+    fn pf_packages(self) -> Diff;
+    fn pf_packages_and(self, words: &'static [u32]) -> Diff;
+    fn pf_packages_and_location(self) -> Diff;
+}
+
+impl PfCases for Diff {
+    fn pf(self) -> Diff {
+        self.forms()
+            .ignore_calls(PF_IN_PLACE)
+            .ignore_calls(TG_IN_PLACE)
+            .ignore_calls(TG_OWN_IN_PLACE)
+    }
+    fn pf_caller(self) -> Diff {
+        self.pf().ignore_calls(PF_OWN_IN_PLACE)
+    }
+    /// A flag getter: each flag word.
+    fn pf_getter(self) -> Diff {
+        self.pf().inputs(&[Input::Of(PF_WORDS)]).setup(|e, case| {
+            world(e);
+            vec![pf_flags(e, case.word(0))]
+        })
+    }
+    /// A flag setter: each flag word and byte.
+    fn pf_setter(self) -> Diff {
+        self.pf()
+            .inputs(&[Input::Of(PF_WORDS), Input::Of(PF_BYTES)])
+            .setup(|e, case| {
+                world(e);
+                vec![pf_flags(e, case.word(0)), case.word(1)]
+            })
+    }
+    /// A package of each type.
+    fn pf_packages(self) -> Diff {
+        self.pf()
+            .inputs(&[Input::Of(PF_TYPES), Input::Of(PF_SEEDS)])
+            .setup(|e, case| {
+                pf_world(e);
+                vec![pf_package(e, case.word(0), case.word(1))]
+            })
+    }
+    /// A package of each type and one of `words`.
+    fn pf_packages_and(self, words: &'static [u32]) -> Diff {
+        self.pf()
+            .max_cases(1024)
+            .inputs(&[Input::Of(PF_TYPES), Input::Of(PF_SEEDS), Input::Of(words)])
+            .setup(|e, case| {
+                pf_world(e);
+                vec![pf_package(e, case.word(0), case.word(1)), case.word(2)]
+            })
+    }
+    /// A package of each type and a location or target to set (none, or a new one).
+    fn pf_packages_and_location(self) -> Diff {
+        self.pf()
+            .inputs(&[Input::Of(PF_TYPES), Input::Of(PF_SEEDS), Input::Flag])
+            .setup(|e, case| {
+                pf_world(e);
+                let p = pf_package(e, case.word(0), case.word(1));
+                let source = if case.word(2) != 0 {
+                    pf_target(e, case.word(1) ^ 0x55)
+                } else {
+                    0
+                };
+                vec![p, source]
+            })
+    }
+}
+
+#[test]
+fn pf_copy_flags_from() {
+    Diff::new(entry!(
+        0x0067_a1b0,
+        package_flags::copy_flags_from(u32, u32)
+    ))
+    .pf_caller()
+    .ignore_calls(PF_ACCESSORS)
+    .inputs(&[Input::Of(PF_WORDS), Input::Of(PF_WORDS), Input::Flag])
+    .setup(|e, case| {
+        world(e);
+        let this = pf_flags(e, case.word(0));
+        e.mem.set_u32(this + 0x48, 0x1111_2222);
+        let source = if case.word(2) != 0 {
+            this
+        } else {
+            let source = pf_flags(e, case.word(1));
+            e.mem.set_u32(source + 0x48, 0x3333_4444);
+            source
+        };
+        vec![this, source]
+    })
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_pack_flag_1000() {
+    Diff::new(entry!(0x0067_a380, package_flags::pack_flag_1000(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_pack_flag_1000() {
+    Diff::new(entry!(
+        0x0067_a3a0,
+        package_flags::set_pack_flag_1000(u32, u8)
+    ))
+    .pf_setter()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_pack_flag_400000() {
+    Diff::new(entry!(0x0067_a3f0, package_flags::pack_flag_400000(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_pack_flag_400000() {
+    Diff::new(entry!(
+        0x0067_a410,
+        package_flags::set_pack_flag_400000(u32, u8)
+    ))
+    .pf_setter()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_pack_flag_800000() {
+    Diff::new(entry!(0x0067_a460, package_flags::pack_flag_800000(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_pack_flag_2000() {
+    Diff::new(entry!(0x0067_a480, package_flags::pack_flag_2000(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_pack_flag_2000() {
+    Diff::new(entry!(
+        0x0067_a4a0,
+        package_flags::set_pack_flag_2000(u32, u8)
+    ))
+    .pf_setter()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_pack_flag_20000() {
+    Diff::new(entry!(0x0067_a4f0, package_flags::pack_flag_20000(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_pack_flag_20000() {
+    Diff::new(entry!(
+        0x0067_a510,
+        package_flags::set_pack_flag_20000(u32, u8)
+    ))
+    .pf_setter()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_pack_flag_40000() {
+    Diff::new(entry!(0x0067_a560, package_flags::pack_flag_40000(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_pack_flag_40000() {
+    Diff::new(entry!(
+        0x0067_a580,
+        package_flags::set_pack_flag_40000(u32, u8)
+    ))
+    .pf_setter()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_pack_flag_80000() {
+    Diff::new(entry!(0x0067_a5d0, package_flags::pack_flag_80000(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_pack_flag_80000() {
+    Diff::new(entry!(
+        0x0067_a5f0,
+        package_flags::set_pack_flag_80000(u32, u8)
+    ))
+    .pf_setter()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_set_pack_flag_200000() {
+    Diff::new(entry!(
+        0x0067_a640,
+        package_flags::set_pack_flag_200000(u32, u8)
+    ))
+    .pf_setter()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_pack_flag_100000() {
+    Diff::new(entry!(0x0067_a690, package_flags::pack_flag_100000(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_pack_flag_100000() {
+    Diff::new(entry!(
+        0x0067_a6b0,
+        package_flags::set_pack_flag_100000(u32, u8)
+    ))
+    .pf_setter()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_pack_flag_4000000() {
+    Diff::new(entry!(0x0067_a700, package_flags::pack_flag_4000000(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_pack_flag_4000000() {
+    Diff::new(entry!(
+        0x0067_a720,
+        package_flags::set_pack_flag_4000000(u32, u8)
+    ))
+    .pf_setter()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_pack_flag_8000000_clear() {
+    Diff::new(entry!(0x0067_a770, package_flags::pack_flag_8000000_clear(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_pack_flag_8000000_clear() {
+    Diff::new(entry!(
+        0x0067_a790,
+        package_flags::set_pack_flag_8000000_clear(u32, u8)
+    ))
+    .pf_setter()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_pack_flag_10000000_clear() {
+    Diff::new(entry!(0x0067_a7e0, package_flags::pack_flag_10000000_clear(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_pack_flag_10000000_clear() {
+    Diff::new(entry!(
+        0x0067_a800,
+        package_flags::set_pack_flag_10000000_clear(u32, u8)
+    ))
+    .pf_setter()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_behavior_flag_1() {
+    Diff::new(entry!(0x0067_a850, package_flags::behavior_flag_1(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_behavior_flag_1() {
+    Diff::new(entry!(
+        0x0067_a870,
+        package_flags::set_behavior_flag_1(u32, u8)
+    ))
+    .pf_setter()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_behavior_flag_2() {
+    Diff::new(entry!(0x0067_a8d0, package_flags::behavior_flag_2(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_behavior_flag_2() {
+    Diff::new(entry!(
+        0x0067_a8f0,
+        package_flags::set_behavior_flag_2(u32, u8)
+    ))
+    .pf_setter()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_behavior_flag_4() {
+    Diff::new(entry!(0x0067_a950, package_flags::behavior_flag_4(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_behavior_flag_4() {
+    Diff::new(entry!(
+        0x0067_a970,
+        package_flags::set_behavior_flag_4(u32, u8)
+    ))
+    .pf_setter()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_behavior_flag_8() {
+    Diff::new(entry!(0x0067_a9d0, package_flags::behavior_flag_8(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_behavior_flag_8() {
+    Diff::new(entry!(
+        0x0067_a9f0,
+        package_flags::set_behavior_flag_8(u32, u8)
+    ))
+    .pf_setter()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_behavior_flag_10() {
+    Diff::new(entry!(0x0067_aa50, package_flags::behavior_flag_10(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_behavior_flag_10() {
+    Diff::new(entry!(
+        0x0067_aa70,
+        package_flags::set_behavior_flag_10(u32, u8)
+    ))
+    .pf_setter()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_behavior_flag_20() {
+    Diff::new(entry!(0x0067_aad0, package_flags::behavior_flag_20(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_behavior_flag_20() {
+    Diff::new(entry!(
+        0x0067_aaf0,
+        package_flags::set_behavior_flag_20(u32, u8)
+    ))
+    .pf_setter()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_behavior_flag_40() {
+    Diff::new(entry!(0x0067_ab50, package_flags::behavior_flag_40(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_behavior_flag_40() {
+    Diff::new(entry!(
+        0x0067_ab70,
+        package_flags::set_behavior_flag_40(u32, u8)
+    ))
+    .pf_setter()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_behavior_flag_80() {
+    Diff::new(entry!(0x0067_abd0, package_flags::behavior_flag_80(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_behavior_flag_80() {
+    Diff::new(entry!(
+        0x0067_abf0,
+        package_flags::set_behavior_flag_80(u32, u8)
+    ))
+    .pf_setter()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_behavior_flag_100() {
+    Diff::new(entry!(0x0067_ac50, package_flags::behavior_flag_100(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_behavior_flag_100() {
+    Diff::new(entry!(
+        0x0067_ac70,
+        package_flags::set_behavior_flag_100(u32, u8)
+    ))
+    .pf_setter()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_type_table_entry() {
+    Diff::new(entry!(0x0067_acd0, package_flags::type_table_entry(u32) -> u32))
+        .pf()
+        .inputs(&[Input::Of(&[0, 1, 2, 0x7f, 0x80, 0xff])])
+        .setup(|e, case| {
+            pf_world(e);
+            let p = pf_flags(e, 0);
+            e.mem.set_u8(p + 0x20, case.word(0) as u8);
+            vec![p]
+        })
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_construct() {
+    Diff::new(entry!(0x0067_07c0, package::construct(u32) -> u32))
+        .pf()
+        .inputs(&[Input::Of(&[0, 5])])
+        .setup(|e, case| {
+            ob_world(e);
+            pf_doubles(e);
+            e.mem.set_u32(FORM_COUNT, case.word(0));
+            e.mem.set_u8(0x011c_54b8, 1);
+            vec![ob_garbage(e, 0x80)]
+        })
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_reset() {
+    Diff::new(entry!(0x0067_09d0, package::reset(u32)))
+        .pf_packages()
+        .run()
+        .assert_same();
+}
+
+/// The types `CreatePackage` is given: each arm, the ones that build nothing, and one past them.
+const PF_CREATED_TYPES: &[u32] = &[
+    0xffff_ffff,
+    0,
+    1,
+    3,
+    9,
+    0xc,
+    0xf,
+    0x10,
+    0x11,
+    0x12,
+    0x15,
+    0x16,
+    0x17,
+    0x18,
+    0x1c,
+    0x27,
+    0x28,
+    0x7f,
+];
+
+#[test]
+fn pf_create_package() {
+    Diff::new(entry!(0x0067_0b90, package::create_package(i32) -> u32))
+        .pf_caller()
+        .inputs(&[
+            Input::Of(PF_CREATED_TYPES),
+            Input::Flag,
+            Input::Of(&[0, 1, 2]),
+        ])
+        .setup(|e, case| {
+            ob_world(e);
+            pf_doubles(e);
+            e.mem.set_u32(FORM_COUNT, 5);
+            e.mem.set_u8(0x011c_54b8, 1);
+            e.mem.set_u32(NEW_FAILS, case.word(1));
+            // JIP LN installed (1: its H16 seam answers nothing, 2: the 0x18c size it patches in).
+            if case.word(2) != 0 {
+                e.set_jip_patches(engine_core::extend::jip_patches::INSTALLED);
+            }
+            if case.word(2) == 2 {
+                e.on_site_for_test(0x0067_0c30, |_, _| Some(0x18c));
+            }
+            vec![case.word(0)]
+        })
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_pack_flag_40() {
+    Diff::new(entry!(0x0067_0ed0, package::pack_flag_40(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_pack_flag_10() {
+    Diff::new(entry!(0x0067_0ef0, package::pack_flag_10(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_pack_flag_80() {
+    Diff::new(entry!(0x0067_0f10, package::pack_flag_80(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_pack_flag_20() {
+    Diff::new(entry!(0x0067_0f40, package::pack_flag_20(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_pack_flag_100() {
+    Diff::new(entry!(0x0067_0f60, package::pack_flag_100(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_once_per_day() {
+    Diff::new(entry!(0x0067_0f90, package::once_per_day(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+/// The new types `SetPackType` is given: each table's arms, 0x11 (counted as 0) and one past them.
+const PF_NEW_TYPES: &[u32] = &[
+    0, 1, 2, 3, 4, 7, 8, 9, 0xc, 0xd, 0xe, 0xf, 0x10, 0x11, 0x1c, 0x20,
+];
+
+#[test]
+fn pf_set_pack_type() {
+    Diff::new(entry!(0x0067_0fc0, package::set_pack_type(u32, i32)))
+        .pf_caller()
+        .max_cases(2048)
+        .inputs(&[
+            Input::Of(PF_TYPES),
+            Input::Of(PF_SEEDS),
+            Input::Of(PF_NEW_TYPES),
+        ])
+        .setup(|e, case| {
+            pf_world(e);
+            vec![pf_package(e, case.word(0), case.word(1)), case.word(2)]
+        })
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_pack_type_without_memory() {
+    Diff::new(entry!(0x0067_0fc0, package::set_pack_type(u32, i32)))
+        .pf_caller()
+        .inputs(&[Input::Of(&[1, 2, 8, 0xd, 0xf, 0x10])])
+        .setup(|e, case| {
+            pf_world(e);
+            let p = pf_package(e, 0xff, 3);
+            e.mem.set_u32(p + 0x28, 0);
+            e.mem.set_u32(NEW_FAILS, 1);
+            vec![p, case.word(0)]
+        })
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_pack_flag_800000() {
+    Diff::new(entry!(0x0067_1a20, package::set_pack_flag_800000(u32, u8)))
+        .pf_setter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_specific_flag_40() {
+    Diff::new(entry!(0x0067_1a70, package::set_specific_flag_40(u32, u8)))
+        .pf_setter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_specific_flag_1_clear() {
+    Diff::new(entry!(
+        0x0067_1ad0,
+        package::set_specific_flag_1_clear(u32, u8)
+    ))
+    .pf_setter()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_set_specific_flag_2_clear() {
+    Diff::new(entry!(
+        0x0067_1b30,
+        package::set_specific_flag_2_clear(u32, u8)
+    ))
+    .pf_setter()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_set_specific_flag_4_clear() {
+    Diff::new(entry!(
+        0x0067_1b90,
+        package::set_specific_flag_4_clear(u32, u8)
+    ))
+    .pf_setter()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_set_specific_flag_8_clear() {
+    Diff::new(entry!(
+        0x0067_1bf0,
+        package::set_specific_flag_8_clear(u32, u8)
+    ))
+    .pf_setter()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_set_specific_flag_10_clear() {
+    Diff::new(entry!(
+        0x0067_1c50,
+        package::set_specific_flag_10_clear(u32, u8)
+    ))
+    .pf_setter()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_set_specific_flag_20_clear() {
+    Diff::new(entry!(
+        0x0067_1cb0,
+        package::set_specific_flag_20_clear(u32, u8)
+    ))
+    .pf_setter()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_set_location() {
+    Diff::new(entry!(0x0067_1d30, package::set_location(u32, u32)))
+        .pf_packages_and_location()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_second_location() {
+    Diff::new(entry!(0x0067_1e10, package::set_second_location(u32, u32)))
+        .pf_packages_and_location()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_dialogue_say_to() {
+    Diff::new(entry!(0x0067_2710, package::dialogue_say_to(u32) -> u8))
+        .pf_packages()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_dialogue_topic() {
+    Diff::new(entry!(0x0067_2760, package::dialogue_topic(u32) -> u32))
+        .pf_packages()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_dialogue_do_not_control_target() {
+    Diff::new(entry!(0x0067_27b0, package::dialogue_do_not_control_target(u32) -> u8))
+        .pf_packages()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_dialogue_no_headtrack() {
+    Diff::new(entry!(0x0067_2800, package::dialogue_no_headtrack(u32) -> u8))
+        .pf_packages()
+        .run()
+        .assert_same();
+}
+
+/// The `fFov` words the dialogue tests pick: 1.5, -0.0, a signalling and a quiet NaN.
+const PF_FOVS: &[u32] = &[0x3fc0_0000, 0x8000_0000, 0x7f80_0001, 0x7fc0_0000];
+
+#[test]
+fn pf_dialogue_fov() {
+    Diff::new(entry!(0x0067_2850, package::dialogue_fov(u32) -> f32))
+        .pf_packages_and(PF_FOVS)
+        .setup(|e, case| {
+            pf_world(e);
+            let p = pf_package(e, case.word(0), case.word(1));
+            let data = e.mem.u32(p + 0x28);
+            if data != 0 {
+                e.mem.set_u32(data + 4, case.word(2));
+            }
+            vec![p]
+        })
+        .run()
+        .assert_same();
+}
+
+/// The arguments `GetAcquireRadius`'s type 0xc count is turned by.
+const PF_ARGUMENTS: &[u32] = &[0, 1, 0x8000_0000];
+
+#[test]
+fn pf_acquire_radius() {
+    Diff::new(entry!(0x0067_28a0, package::acquire_radius(u32, u32, u32) -> bool))
+        .pf_packages_and(PF_ARGUMENTS)
+        .ignore_calls(PL_IN_PLACE)
+        .setup(|e, case| {
+            pf_world(e);
+            let p = pf_package(e, case.word(0), case.word(1));
+            let radius = e.mem.alloc(4);
+            e.mem.set_u32(radius, 0xcccc_cccc);
+            vec![p, case.word(2), radius]
+        })
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_initial_target_count() {
+    Diff::new(entry!(0x0067_2930, package::initial_target_count(u32) -> i32))
+        .pf_packages()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_dialogue_topic() {
+    Diff::new(entry!(0x0067_29d0, package::set_dialogue_topic(u32, u32)))
+        .pf_packages_and(&[0, 0x0101_0d00])
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_dialogue_do_not_control_target() {
+    Diff::new(entry!(
+        0x0067_2aa0,
+        package::set_dialogue_do_not_control_target(u32, u8)
+    ))
+    .pf_packages_and(PF_BYTES)
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_set_dialogue_no_headtrack() {
+    Diff::new(entry!(
+        0x0067_2b70,
+        package::set_dialogue_no_headtrack(u32, u8)
+    ))
+    .pf_packages_and(PF_BYTES)
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pf_set_dialogue_fov() {
+    Diff::new(entry!(0x0067_2c40, package::set_dialogue_fov(u32, f32)))
+        .pf_packages_and(PF_FOVS)
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_use_weapon_data() {
+    Diff::new(entry!(0x0067_2d10, package::use_weapon_data(u32) -> u32))
+        .pf_packages()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_second_location() {
+    Diff::new(entry!(0x0067_2dd0, package::second_location(u32) -> u32))
+        .pf_packages()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_search_location() {
+    Diff::new(entry!(0x0067_2f20, package::search_location(u32) -> u32))
+        .pf_caller()
+        .inputs(&[Input::Of(PF_TYPES), Input::Of(PF_SEEDS)])
+        .setup(|e, case| {
+            pf_world(e);
+            vec![pf_package(e, case.word(0), case.word(1))]
+        })
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_target() {
+    Diff::new(entry!(0x0067_2fc0, package::set_target(u32, u32)))
+        .pf_packages_and_location()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_specific_flag_2() {
+    Diff::new(entry!(0x0067_4d20, package::specific_flag_2(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_is_created() {
+    Diff::new(entry!(0x0067_4d40, package::is_created(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_is_created() {
+    Diff::new(entry!(0x0067_4d70, package::set_is_created(u32, u8)))
+        .pf_packages_and(PF_BYTES)
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_type_9_data_construct() {
+    Diff::new(entry!(0x0067_acf0, package::type_9_data_construct(u32) -> u32))
+        .pf_caller()
+        .setup(|e, _| {
+            world(e);
+            vec![ob_garbage(e, 8)]
+        })
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_is_script_package() {
+    Diff::new(entry!(0x0067_4dd0, package::is_script_package(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_script_package() {
+    Diff::new(entry!(0x0067_4e00, package::set_script_package(u32, u8)))
+        .pf_setter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_is_never_to_run() {
+    Diff::new(entry!(0x0067_4e40, package::is_never_to_run(u32) -> bool))
+        .pf_getter()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pf_set_never_run() {
+    Diff::new(entry!(0x0067_4e70, package::set_never_run(u32, u32, u8)))
+        .pf()
+        .ignore_calls(&[0x0068_0020])
+        .inputs(&[
+            Input::Of(&[0, 1, 2, 3]),
+            Input::Of(PF_SEEDS),
+            Input::Of(PF_BYTES),
+            Input::Flag,
+        ])
+        .setup(|e, case| {
+            pf_world(e);
+            let p = pf_package(e, 0, case.word(1));
+            let target = e.mem.u32(p + PK_TARGET_AT);
+            if target != 0 {
+                e.mem.set_u8(target, case.word(0) as u8);
+            }
+            // The target's reference, or another.
+            let reference = if case.word(3) != 0 && target != 0 {
+                e.mem.u32(target + 4)
+            } else {
+                0x0101_0e00
+            };
+            vec![p, reference, case.word(2)]
+        })
+        .run()
+        .assert_same();
+}
+
+/// `InitItem`'s world: the warning count (stepping by the case's word at each read), the
+/// `InitItem`s and the location's type setter marking what they reach, the type 0xc test answering
+/// the package's byte at +0x21.
+fn pf_init_world(e: &mut Engine, step: u32) {
+    pf_world(e);
+    e.mem.set_u32(PF_WARNINGS + 4, step);
+    e.register(0x0046_e8a0, |e, _| {
+        let count = e.mem.u32(PF_WARNINGS);
+        let step = e.mem.u32(PF_WARNINGS + 4);
+        e.mem.set_u32(PF_WARNINGS, count.wrapping_add(step));
+        ret(count)
+    });
+    e.register(0x0067_f760, pf_mark::<0x0001_0000>);
+    e.register(0x0068_0a20, pf_mark::<0x0003_0000>);
+    e.register(0x0047_9b00, pf_mark::<0x0004_0000>);
+    e.register(0x0067_e190, pf_mark::<0x0005_0000>);
+    e.register(PF_FN + 0x10, pf_mark::<0x0006_0000>);
+    e.mem.set_u32(PF_DATA_VTABLE + 0x10, PF_FN + 0x10);
+    e.register(0x0067_f140, |e, a| {
+        if a[0] != 0 {
+            e.mem.set_u8(a[0], a[1] as u8);
+        }
+        ret(0)
+    });
+    e.register(0x0067_3890, |e, a| ret(u32::from(e.mem.u8(a[0] + 0x21))));
+}
+
+/// An `InitItem` double: the word at +4 of the object it is called on marked with `M` and the
+/// package's low bits.
+fn pf_mark<const M: u32>(e: &mut Engine, a: &[u32]) -> Ret {
+    let seen = e.mem.u32(a[0] + 4);
+    e.mem.set_u32(a[0] + 4, seen ^ M ^ (a[1] & 0xfff));
+    ret(0)
+}
+
+/// Where `InitItem`'s warning count double keeps its count and step.
+const PF_WARNINGS: u32 = 0x0300_7c40;
+
+/// The types `InitItem` sets up on their own, and two that it doesn't.
+const PF_INIT_TYPES: &[u32] = &[0, 3, 9, 0xc, 0xd, 0xe];
+
+#[test]
+fn pf_init_item() {
+    Diff::new(entry!(0x0067_4930, package::init_item(u32)))
+        .pf_caller()
+        .local_at(0x0048_5d50, 0, 4)
+        .max_cases(1024)
+        .inputs(&[
+            Input::Of(PF_INIT_TYPES),
+            Input::Of(PF_SEEDS),
+            Input::Of(&[0, 1]),
+            Input::Flag,
+        ])
+        .setup(|e, case| {
+            pf_init_world(e, case.word(2));
+            let seed = case.word(1);
+            let p = pf_package(e, case.word(0), seed);
+            e.mem
+                .set_u32(p + 8, pick(seed, 30, &[0, 0x10, 8, 0xffff_fff7]));
+            e.mem
+                .set_u32(p + 0x48, pick(seed, 31, &[0, 0x0000_0123, 0x0100_0456]));
+            e.mem.set_u8(p + 0x21, pick(seed, 32, &[0u8, 1]));
+            if pick(seed, 33, &[0, 1]) != 0 {
+                let idles = e.mem.alloc(8);
+                e.mem.set_u32(p + 0x34, idles);
+            }
+            // The type 0xd reads its data object's byte at +5: give it one.
+            if case.word(0) == 0xd && e.mem.u32(p + 0x28) == 0 {
+                let data = e.mem.alloc(0x24);
+                e.mem.set_u32(data, PF_DATA_VTABLE);
+                e.mem.set_u32(p + 0x28, data);
+            }
+            // The cast's answer: none, or a combat style.
+            let style = if case.word(3) != 0 { 0x0101_0f00 } else { 0 };
+            e.mem.set_u32(CASTS + 0x27c, style);
+            vec![p]
+        })
+        .run()
+        .assert_same();
+}
+
+// TESPackage's rest (`package.rs`): the place functions, the save functions, the data getters and
+// the object types.
+
+/// The references' vtable, the processes', the base forms', a form's `+0x3c` member's, and the
+/// word the interface's picked reference double answers (with the on-screen message's record).
+const PL_VT: u32 = 0x0302_0000;
+const PL_PROC_VT: u32 = 0x0302_1000;
+const PL_FORM_VT: u32 = 0x0302_0800;
+const PL_MEMBER_VT: u32 = 0x0302_0a00;
+const PL_STATE: u32 = 0x0302_0b00;
+const PL_FN: u32 = 0x00ff_b000;
+const PL_PFN: u32 = 0x00ff_c000;
+const PL_FFN: u32 = 0x00ff_d000;
+/// The globals the place functions read: the player, the two marker base forms, the default
+/// point; the settings (value at +4): the default radius, the height tolerance, the follow
+/// radius, the follower limit, the message.
+const PL_PLAYER: u32 = 0x011d_ea3c;
+const PL_MARKERS: [u32; 2] = [0x011c_a248, 0x011c_a244];
+const PL_DEFAULT_POINT: u32 = 0x011f_426c;
+const PL_DEFAULT_RADIUS: u32 = 0x011c_de98;
+const PL_HEIGHT_TOLERANCE: u32 = 0x011d_09d0;
+const PL_FOLLOW_RADIUS: u32 = 0x011d_65ac;
+const PL_FOLLOWER_LIMIT: u32 = 0x011c_dad0;
+const PL_MESSAGE: u32 = 0x011d_3d54;
+
+/// Others' one-line bodies the place, save and object type functions do in place (see the
+/// modules' comments).
+const PL_IN_PLACE: &[u32] = &[
+    0x0067_f390, // a location's reference
+    0x0067_f3e0, // cell
+    0x0067_f430, // object
+    0x0067_f480, // object type
+    0x0067_f1c0, // radius
+    0x0068_0050, // a target's object
+    0x0068_0080, // object type
+    0x007a_f430, // a reference's base form
+    0x008d_6f30, // parent cell
+    0x008d_8520, // an actor's process
+    0x0045_cd60, // the process's word at +0x28
+    0x0042_5fd0, // a cell's interior bit
+    0x0054_ddd0, // its world space
+    0x0056_8680, // the furniture test
+    0x0044_0d80, // the form flag 0x20 test
+    0x005d_43c0, // the extra data list's address
+    0x0040_ebd0, // the smaller float
+    0x0043_d4d0, // the settings' values
+    0x0040_3e20,
+    0x0040_3df0,
+    0x00ec_7595, // _finite
+    0x0045_78c0, // a point's subtract in place
+    0x0086_2110, // the save game blocks' test
+    0x0082_5c00, // the stream position
+    0x004f_d3c0, // the forms being loaded
+    0x004f_d3e0, // and saved
+    0x008d_f040, // the version byte
+    0x0040_8d60, // the size logging flag
+    0x0042_ce30, // the save buffer's flags
+    0x0045_34f0, // the form's empty flag clear
+    0x0064_50c0, // the type 0x28 form's two tests
+    0x004c_0c30,
+];
+/// The family's own one-line bodies callers do in place: the second location's read and radius,
+/// the created flag's test. Listed only in callers' tests.
+const PL_OWN_IN_PLACE: &[u32] = &[0x0067_2dd0, 0x0067_5670, 0x0067_4d40];
+/// Other families' typed callees the tests answer with doubles: the extra data's start location,
+/// package and pointer, the interface's picked reference, the current package.
+const PL_BY_ADDRESS: &[u32] = &[
+    0x0041_8b70,
+    0x0041_cb10,
+    0x0041_c8d0,
+    0x0070_3180,
+    0x0093_44a0,
+];
+
+fn pl_word(e: &Engine, at: u32) -> u32 {
+    e.mem.u32(at)
+}
+
+/// A float return in `ST0`.
+fn pl_float(bits: u32) -> Ret {
+    Ret {
+        st0: f64::from(f32::from_bits(bits)),
+        ..Ret::default()
+    }
+}
+
+/// Copies three words.
+fn pl_copy3(e: &mut Engine, to: u32, from: u32) {
+    for k in 0..3 {
+        let w = e.mem.u32(from + 4 * k);
+        e.mem.set_u32(to + 4 * k, w);
+    }
+}
+
+/// The place functions' world: the slots of the references, processes and base forms, the doubles
+/// of the callees by address, the exe's constants and the settings.
+fn pl_doubles(e: &mut Engine) {
+    for page in [
+        PL_VT,
+        PL_PROC_VT,
+        0x0101_1000,
+        0x0101_7000,
+        0x0101_a000,
+        0x011f_4000,
+        0x011c_a000,
+        0x011d_6000,
+        0x011c_d000,
+        0x011d_0000,
+        0x011d_3000,
+    ] {
+        e.map(page, 0x1000);
+    }
+    // The exe's constants: 0.5, 2.0, 100.0, -1.0 (doubles), 20.0 and 2.0 (floats).
+    e.mem.set_f64(0x0101_1588, 0.5);
+    e.mem.set_f64(0x0101_1590, 2.0);
+    e.mem.set_f64(0x0101_7a40, 100.0);
+    e.mem.set_f64(0x0101_a6b0, -1.0);
+    e.mem.set_f32(0x0101_7868, 20.0);
+    e.mem.set_f32(0x0101_62c0, 2.0);
+    e.mem.set_f32(PL_DEFAULT_POINT, 1.5);
+    e.mem.set_f32(PL_DEFAULT_POINT + 4, -2.5);
+    e.mem.set_f32(PL_DEFAULT_POINT + 8, 3.0);
+    // A reference's slots (its fields: see `pl_ref`).
+    for slot in [
+        0x100u32, 0x214, 0x290, 0x22c, 0x2c8, 0x294, 0x298, 0x1f4, 0x170, 0x1dc, 0x380, 0x2cc,
+        0x130,
+    ] {
+        e.mem.set_u32(PL_VT + slot, PL_FN + slot);
+    }
+    e.register(PL_FN + 0x100, |e, a| ret(u32::from(e.mem.u8(a[0] + 0x48))));
+    e.register(PL_FN + 0x214, |e, a| ret(u32::from(e.mem.u8(a[0] + 0x49))));
+    e.register(PL_FN + 0x290, |e, a| ret(u32::from(e.mem.u8(a[0] + 0x4a))));
+    e.register(PL_FN + 0x22c, |e, a| {
+        ret(u32::from(e.mem.u8(a[0] + 0x4b)) & a[1])
+    });
+    e.register(PL_FN + 0x2c8, |e, a| ret(pl_word(e, a[0] + 0x58)));
+    e.register(PL_FN + 0x294, |e, a| ret(pl_word(e, a[0] + 0x5c)));
+    e.register(PL_FN + 0x298, |e, a| ret(pl_word(e, a[0] + 0x6c)));
+    e.register(PL_FN + 0x1f4, |_, a| ret(a[0] + 0x30));
+    e.register(PL_FN + 0x170, |e, a| {
+        pl_copy3(e, a[1], a[0] + 0x9c);
+        ret(a[1])
+    });
+    e.register(PL_FN + 0x1dc, |e, a| {
+        pl_copy3(e, a[1], a[0] + 0xa8);
+        ret(a[1])
+    });
+    e.register(PL_FN + 0x380, |e, a| pl_float(pl_word(e, a[0] + 0x7c)));
+    // The reach test: its words and the point it is given recorded, the answer from the radius,
+    // the "not exact" word and a byte of the reference.
+    e.register(PL_FN + 0x2cc, |e, a| {
+        e.mem.set_u32(a[0] + 0xb8, a[2]);
+        e.mem.set_u32(a[0] + 0xbc, a[3]);
+        e.mem.set_u32(a[0] + 0xc0, a[4]);
+        pl_copy3(e, a[0] + 0xc4, a[1]);
+        ret(((a[2] >> 21) ^ a[3] ^ u32::from(e.mem.u8(a[0] + 0x4e))) & 1)
+    });
+    e.register(PL_FN + 0x130, |_, _| ret(0x0101_0130));
+    // A process's slots.
+    for slot in [0x27cu32, 0x514, 0x51c, 0x4d4, 0x4c8, 0x52c, 0x288, 0x11c] {
+        e.mem.set_u32(PL_PROC_VT + slot, PL_PFN + slot);
+    }
+    e.register(PL_PFN + 0x27c, |e, a| ret(pl_word(e, a[0] + 0x20)));
+    e.register(PL_PFN + 0x514, |e, a| ret(pl_word(e, a[0] + 0x24)));
+    e.register(PL_PFN + 0x51c, |e, a| ret(pl_word(e, a[0] + 0x2c)));
+    e.register(PL_PFN + 0x4d4, |e, a| {
+        ret(if e.mem.u8(a[0] + 0x1c) != 0 {
+            a[0] + 0x10
+        } else {
+            0
+        })
+    });
+    e.register(PL_PFN + 0x4c8, |e, a| ret(pl_word(e, a[0] + 0x30)));
+    // The per-actor test the missed packages ask: a byte of the process.
+    e.register(PL_PFN + 0x11c, |e, a| ret(u32::from(e.mem.u8(a[0] + 0x1d))));
+    e.register(PL_PFN + 0x52c, |e, a| ret(pl_word(e, a[0] + 0x34)));
+    e.register(PL_PFN + 0x288, |e, a| {
+        e.mem.set_u32(a[0] + 0x38, a[1]);
+        e.mem.set_u32(a[0] + 0x3c, a[2]);
+        ret(0)
+    });
+    // A base form's 0xe4 test and name; a form's member's flag.
+    for slot in [0xe4u32, 0x130] {
+        e.mem.set_u32(PL_FORM_VT + slot, PL_FFN + slot);
+    }
+    e.register(PL_FFN + 0xe4, |e, a| ret(u32::from(e.mem.u8(a[0] + 0x30))));
+    e.register(PL_FFN + 0x130, |_, _| ret(0x0101_0131));
+    e.mem.set_u32(PL_MEMBER_VT + 4, PL_FFN + 0x204);
+    e.register(PL_FFN + 0x204, |e, a| ret(u32::from(e.mem.u8(a[0] + 4))));
+    // The callees by address.
+    e.register(0x0057_5d70, |e, a| ret(pl_word(e, a[0] + 0x50)));
+    e.register(0x0056_9b80, |e, a| {
+        ret(if a[0] == 0 {
+            0
+        } else {
+            pl_word(e, a[0] + 0x54)
+        })
+    });
+    e.register(0x0056_ad30, |e, a| ret(pl_word(e, a[0] + 0x60)));
+    e.register(0x0056_ad80, |e, a| ret(pl_word(e, a[0] + 0x64)));
+    e.register(0x0056_add0, |_, a| ret(a[0] + 0x70));
+    e.register(0x0093_16c0, |e, a| {
+        let world = pl_word(e, a[0] + 0x50);
+        let cell = pl_word(e, a[0] + 0x40);
+        e.mem.set_u32(a[0] + 0x60, world);
+        e.mem.set_u32(a[0] + 0x64, cell);
+        e.mem.set_u32(a[0] + 0x88, 1);
+        ret(0)
+    });
+    e.register(0x0054_cee0, |e, a| ret(pl_word(e, a[0] + 0x30)));
+    e.register(0x0054_4c30, |e, a| ret(pl_word(e, a[0] + 0x34)));
+    e.register(0x0054_4c60, |e, a| ret(pl_word(e, a[0] + 0x38)));
+    e.register(0x0067_f2a0, |e, a| {
+        ret(match e.mem.u8(a[0]) {
+            0 | 3 | 6 => pl_word(e, a[0] + 8),
+            _ => 0,
+        })
+    });
+    e.register(0x0067_f220, |e, a| {
+        let w = pl_word(e, a[0] + 4);
+        e.mem.set_u8(a[3], ((w >> 9) & 1) as u8);
+        ret((w >> 8) & 1)
+    });
+    e.register(0x0057_1600, |e, a| pl_float(pl_word(e, a[0] + 0x80)));
+    e.register(0x0056_8e50, |e, a| ret(u32::from(e.mem.u8(a[0] + 0x4d))));
+    e.register(0x0056_8fa0, |_, a| ret(a[0] + 0x70));
+    e.register(0x005b_5e40, |e, a| {
+        e.mem.set_u32(PL_STATE + 0x40, a[0]);
+        ret(0)
+    });
+    e.register(0x00ec_623a, |e, a| {
+        e.mem.set_u32(PL_STATE + 0x44, a[2]);
+        ret(0)
+    });
+    e.register(0x008b_e940, |e, a| pl_float(pl_word(e, a[0] + 0x84)));
+    // The walk of the references near a point: the cell's references in their chain, each given
+    // to the callback until it takes one.
+    e.register(0x0046_f280, |e, a| {
+        // No walk for a context without a form: a type 2 target leaves that word unwritten (as the
+        // exe does), a type 1 target without an object writes 0 there (the exe leaves it unwritten),
+        // and the callback asks the form's slot.
+        let walks = a[1] != 0 && pl_word(e, a[7]) != 0;
+        let mut reference = if walks { pl_word(e, a[1] + 0x30) } else { 0 };
+        for _ in 0..6 {
+            if reference == 0 || e.call(a[6], &[reference, a[7]]).u32() & 0xff != 0 {
+                break;
+            }
+            reference = pl_word(e, reference + 0xd4);
+        }
+        ret(0)
+    });
+    e.register(0x008b_c790, |e, a| {
+        e.mem.set_u32(a[0] + 0xc8, a[1]);
+        ret(0)
+    });
+    e.register(0x008b_c7d0, |e, a| ret(u32::from(e.mem.u8(a[1] + 0x4c))));
+    e.register(0x0055_d3b0, |e, a| {
+        ret(u32::from(pl_word(e, a[0] + 0x20) == a[1]))
+    });
+    e.register(0x0096_2720, |e, a| ret(u32::from(e.mem.u8(a[1] + 0x4f))));
+    e.register(0x0096_2620, |e, a| ret(pl_word(e, a[0] + 0x98)));
+    e.register(0x0070_52f0, |e, a| {
+        e.mem.set_u32(PL_STATE + 0x48, a[0]);
+        e.mem.set_u32(PL_STATE + 0x4c, a[4]);
+        ret(0)
+    });
+    e.register(0x0041_8b70, |e, a| {
+        ret(if a[0] < 0x1_0000 {
+            0
+        } else {
+            pl_word(e, a[0] + 0x44)
+        })
+    });
+    e.register(0x0041_cb10, |e, a| {
+        ret(if a[0] < 0x1_0000 {
+            0
+        } else {
+            pl_word(e, a[0] + 0x48)
+        })
+    });
+    e.register(0x0041_c8d0, |e, a| ret(pl_word(e, a[0] + 0x4c)));
+    e.register(0x0070_3180, |e, _| ret(pl_word(e, PL_STATE)));
+    e.register(0x0093_44a0, |e, a| ret(pl_word(e, a[0] + 0x94)));
+    // The effect list's three tests (a form of type 0x14).
+    e.register(0x0040_5f30, po_effect::<0>);
+    e.register(0x0040_5fe0, po_effect::<1>);
+    e.register(0x0040_6090, po_effect::<2>);
+}
+
+/// The effect list's `K`th test: a byte of the list.
+/// The object type tests' world: the forms' member flag and the effect list's three tests.
+fn po_world(e: &mut Engine) {
+    world(e);
+    e.map(PL_VT, 0x1000);
+    e.mem.set_u32(PL_MEMBER_VT + 4, PL_FFN + 0x204);
+    e.register(PL_FFN + 0x204, |e, a| ret(u32::from(e.mem.u8(a[0] + 4))));
+    e.register(0x0040_5f30, po_effect::<0>);
+    e.register(0x0040_5fe0, po_effect::<1>);
+    e.register(0x0040_6090, po_effect::<2>);
+}
+
+fn po_effect<const K: u32>(e: &mut Engine, a: &[u32]) -> Ret {
+    ret(u32::from(e.mem.u8(a[0] + 0x10 + K)))
+}
+
+/// A float word from `seed`: a position or size of the place tests.
+fn pl_coord(seed: u32, k: u32) -> u32 {
+    pick(
+        seed,
+        k,
+        &[0.0f32, 12.5, -40.0, 150.0, 99.5, -300.25, 1.0e6, 7.0],
+    )
+    .to_bits()
+}
+
+/// The case's shared objects: three world spaces (numbers: only compared), three cells (an
+/// interior one first), six base forms (types 0x15 with a box, 0x27 furniture, 0x30, 0x2a, and two
+/// markers), six references (two of them actors with processes, every link among them).
+struct PlPool {
+    cells: [u32; 3],
+    bases: [u32; 6],
+    refs: [u32; 6],
+}
+
+fn pl_base(e: &mut Engine, kind: u32, seed: u32) -> u32 {
+    let b = e.mem.alloc(0x50);
+    e.mem.set_u32(b, PL_FORM_VT);
+    e.mem.set_u8(b + 4, kind as u8);
+    e.mem.set_u32(b + 0xc, 0x0001_0000 + kind);
+    // The box (+0x24 minimum, +0x2a maximum, six halves).
+    for k in 0..3 {
+        let low = (mix(seed, 60 + k) % 200) as i16 - 100;
+        let span = (mix(seed, 63 + k) % 300) as i16;
+        e.mem.set_u16(b + 0x24 + 2 * k, low as u16);
+        e.mem.set_u16(b + 0x2a + 2 * k, (low + span) as u16);
+    }
+    e.mem.set_u8(b + 0x30, pick(seed, 66, &[0u8, 1, 1]));
+    e.mem.set_u32(b + 0x3c, PL_MEMBER_VT);
+    e.mem.set_u8(b + 0x40, pick(seed, 67, &[0u8, 1]));
+    b
+}
+
+fn pl_pool(e: &mut Engine, seed: u32) -> PlPool {
+    let worlds = [0x0101_0e01u32, 0x0101_0e02, 0x0101_0e03];
+    let mut cells = [0u32; 3];
+    for (k, cell) in (0u32..).zip(cells.iter_mut()) {
+        let c = e.mem.alloc(0xd0);
+        e.mem.set_u8(c + 0x24, if k == 0 { 1 } else { 0 });
+        e.mem.set_u32(c + 0x34, mix(seed, 70 + k) % 64);
+        e.mem
+            .set_u32(c + 0x38, (mix(seed, 73 + k) % 64).wrapping_sub(32));
+        e.mem.set_u32(c + 0xc0, worlds[k as usize]);
+        *cell = c;
+    }
+    let mut bases = [0u32; 6];
+    for (k, kind) in (0u32..).zip([0x15u32, 0x27, 0x30, 0x2a, 0x1b, 0x20]) {
+        bases[k as usize] = pl_base(e, kind, seed ^ k);
+    }
+    e.mem.set_u32(PL_MARKERS[0], bases[4]);
+    e.mem.set_u32(PL_MARKERS[1], bases[5]);
+    let mut refs = [0u32; 6];
+    for r in refs.iter_mut() {
+        *r = e.mem.alloc(0xe0);
+    }
+    for (k, &r) in (0u32..).zip(refs.iter()) {
+        let s = seed.wrapping_mul(7).wrapping_add(k);
+        e.mem.set_u32(r, PL_VT);
+        e.mem.set_u8(r + 4, 0x3b);
+        e.mem.set_u32(r + 8, pick(s, 1, &[0, 0x20, 0x400, 0]));
+        e.mem.set_u32(r + 0xc, 0x0002_0000 + k);
+        e.mem.set_u32(r + 0x20, pick(s, 2, &bases));
+        for i in 0..3 {
+            e.mem.set_u32(r + 0x30 + 4 * i, pl_coord(s, 3 + i));
+            e.mem.set_u32(r + 0x70 + 4 * i, pl_coord(s, 6 + i));
+            e.mem.set_u32(r + 0x9c + 4 * i, pl_coord(s, 9 + i));
+            e.mem.set_u32(r + 0xa8 + 4 * i, pl_coord(s, 12 + i));
+        }
+        let cell = pick(s, 15, &[0, cells[0], cells[1], cells[2], cells[1]]);
+        e.mem.set_u32(r + 0x40, cell);
+        // Actors: the first two always, the others now and then.
+        e.mem.set_u8(
+            r + 0x48,
+            u8::from(k < 2 || pick(s, 16, &[false, true, false])),
+        );
+        e.mem.set_u8(r + 0x49, pick(s, 17, &[4u8, 9, 1, 4, 0]));
+        e.mem.set_u8(r + 0x4a, pick(s, 18, &[0u8, 1]));
+        e.mem.set_u8(r + 0x4b, pick(s, 19, &[0u8, 1, 0, 0]));
+        e.mem.set_u8(r + 0x4c, pick(s, 20, &[0u8, 1, 0]));
+        e.mem.set_u8(r + 0x4d, pick(s, 21, &[0u8, 1, 0]));
+        e.mem.set_u8(r + 0x4e, pick(s, 22, &[0u8, 1]));
+        e.mem.set_u8(r + 0x4f, pick(s, 23, &[0u8, 1, 0]));
+        let world = if cell == 0 {
+            pick(s, 24, &worlds)
+        } else {
+            e.mem.u32(cell + 0xc0)
+        };
+        e.mem.set_u32(r + 0x50, world);
+        e.mem
+            .set_u32(r + 0x54, pick(s, 25, &[0, refs[2], refs[3], refs[1]]));
+        e.mem.set_u32(
+            r + 0x58,
+            pick(s, 26, &[0, refs[2], refs[3], refs[4], refs[5]]),
+        );
+        e.mem.set_u32(r + 0x5c, pick(s, 27, &worlds));
+        e.mem.set_u32(r + 0x60, pick(s, 28, &[0, worlds[1]]));
+        e.mem.set_u32(r + 0x64, pick(s, 29, &[0, cells[0]]));
+        e.mem
+            .set_u32(r + 0x6c, pick(s, 30, &[0, cells[0], cells[2]]));
+        e.mem.set_u32(r + 0x7c, pl_coord(s, 31));
+        e.mem.set_u32(
+            r + 0x80,
+            pick(s, 32, &[0.0f32, 35.7, 120.0, -5.0]).to_bits(),
+        );
+        e.mem
+            .set_u32(r + 0x84, pick(s, 33, &[0.0f32, 110.0, 64.5]).to_bits());
+        e.mem.set_u32(r + 0x88, pick(s, 34, &[0, 1, 1]));
+        e.mem.set_u32(r + 0x90, pick(s, 35, &[refs[3], refs[4]]));
+        e.mem.set_u32(r + 0x98, pick(s, 36, &[0, 3, 9]));
+        e.mem.set_u32(
+            r + 0xd4,
+            pick(s, 37, &[0, refs[1], refs[2], refs[4], refs[5]]),
+        );
+        if k < 3 && pick(s, 38, &[true, true, false]) {
+            let p = e.mem.alloc(0x40);
+            e.mem.set_u32(p, PL_PROC_VT);
+            for i in 0..3 {
+                e.mem.set_u32(p + 0x10 + 4 * i, pl_coord(s, 39 + i));
+            }
+            e.mem.set_u8(p + 0x1c, pick(s, 42, &[0u8, 1]));
+            e.mem.set_u8(p + 0x1d, pick(s, 50, &[0u8, 1, 2]));
+            e.mem.set_u32(p + 0x24, pick(s, 43, &[0, refs[3], refs[4]]));
+            e.mem.set_u32(p + 0x28, pick(s, 44, &[0, 1]));
+            e.mem.set_u32(p + 0x2c, pick(s, 45, &[0, refs[2], refs[5]]));
+            e.mem
+                .set_u32(p + 0x30, pick(s, 46, &[0, refs[3], refs[4], refs[5]]));
+            e.mem.set_u32(p + 0x34, pick(s, 47, &[0, refs[0]]));
+            e.mem.set_u32(r + 0x68, p);
+        }
+    }
+    // The player: one of the actors now and then.
+    e.mem.set_u32(
+        PL_PLAYER,
+        pick(seed, 48, &[refs[5], refs[0], refs[4], refs[1]]),
+    );
+    e.mem
+        .set_u32(PL_STATE, pick(seed, 49, &[0, refs[0], refs[1]]));
+    PlPool { cells, bases, refs }
+}
+
+/// A location from `seed`: its type, radius (bit 8: the location's own test decides, bit 9 its
+/// answer) and the reference, cell, object or object type its type keeps.
+fn pl_location(e: &mut Engine, pool: &PlPool, seed: u32) -> u32 {
+    let l = e.mem.alloc(0xc);
+    let kind = pick(seed, 80, &[0u8, 1, 2, 3, 4, 5, 6, 7, 0xff, 0, 1, 6]);
+    e.mem.set_u8(l, kind);
+    e.mem.set_u32(
+        l + 4,
+        pick(seed, 81, &[0, 0, 0x30, 0x100, 0x300, 0x14, 0x7fff_ffff]),
+    );
+    let held = match kind {
+        0 | 3 | 6 => pick(
+            seed,
+            82,
+            &[0, pool.refs[2], pool.refs[3], pool.refs[4], pool.refs[5]],
+        ),
+        1 => pick(seed, 82, &[0, pool.cells[0], pool.cells[1], pool.cells[2]]),
+        4 => pool.bases[3],
+        _ => pick(seed, 82, &[0, 0xe, 5]),
+    };
+    e.mem.set_u32(l + 8, held);
+    l
+}
+
+/// A target from `seed`: type 0 a reference, 1 a base form (never none: its form type is read), 2
+/// an object type, 3 the actor's linked reference; its value and float.
+fn pl_target(e: &mut Engine, pool: &PlPool, seed: u32) -> u32 {
+    let t = e.mem.alloc(0x10);
+    let kind = pick(seed, 84, &[0u8, 1, 2, 3, 0, 4]);
+    e.mem.set_u8(t, kind);
+    let held = match kind {
+        0 => pick(
+            seed,
+            85,
+            &[0, pool.refs[0], pool.refs[3], pool.refs[4], pool.refs[1]],
+        ),
+        1 => pick(seed, 85, &pool.bases),
+        _ => pick(seed, 85, &[0, 0xe, 0xf, 0x10]),
+    };
+    e.mem.set_u32(t + 4, held);
+    e.mem
+        .set_u32(t + 8, pick(seed, 86, &[0, 5, 0x40, 0xffff_fff0]));
+    e.mem.set_u32(t + 0xc, pl_coord(seed, 87));
+    t
+}
+
+/// A package of type `kind` from `seed`: its id, procedure type, flags, a data object with the
+/// second location at each offset a type reads (always one for the types that read their data),
+/// its location and target, and for type 0x1c the stored reference at +0x9c.
+fn pl_package(e: &mut Engine, pool: &PlPool, kind: u32, seed: u32) -> u32 {
+    let p = e.mem.alloc(if kind == 0x1c { 0xd0 } else { 0x80 });
+    e.mem.set_u32(p, VTABLE);
+    e.mem.set_u8(p + 4, PACKAGE_FORM_TYPE);
+    e.mem
+        .set_u32(p + 0xc, pick(seed, 90, &[0x0001_2345, 0xff00_0001]));
+    e.mem
+        .set_u32(p + 0x18, pick(seed, 91, &[0x1a, 2, 5, 6, 0xffff_ffff, 3]));
+    e.mem.set_u32(p + 0x1c, pick(seed, 92, PF_WORDS));
+    e.mem.set_u8(p + 0x20, kind as u8);
+    if kind == 2 || pick(seed, 93, &[false, true, true]) {
+        let data = e.mem.alloc(0x24);
+        e.mem.set_u32(data, PF_DATA_VTABLE);
+        let second = if pick(seed, 94, &[false, true, true, true]) {
+            pl_location(e, pool, seed ^ 0x94)
+        } else {
+            0
+        };
+        for at in [4, 8, 0xc] {
+            e.mem.set_u32(data + at, second);
+        }
+        e.mem.set_u32(data + 0x10, mix(seed, 95));
+        e.mem.set_u32(data + 0x18, mix(seed, 96));
+        e.mem.set_u32(p + 0x28, data);
+    }
+    if pick(seed, 97, &[false, true, true, true]) {
+        let location = pl_location(e, pool, seed ^ 0x97);
+        e.mem.set_u32(p + 0x2c, location);
+    }
+    if pick(seed, 98, &[false, true, true]) {
+        let target = pl_target(e, pool, seed ^ 0x98);
+        e.mem.set_u32(p + 0x30, target);
+    }
+    if kind == 0x1c {
+        e.mem
+            .set_u32(p + 0x9c, pick(seed, 99, &[0, pool.refs[3], pool.refs[4]]));
+    }
+    p
+}
+
+/// The settings and the default radius from `seed`.
+fn pl_settings(e: &mut Engine, seed: u32) {
+    e.mem
+        .set_u32(PL_DEFAULT_RADIUS + 4, pick(seed, 100, &[0, 0x40, 0xc8]));
+    e.mem.set_f32(
+        PL_HEIGHT_TOLERANCE + 4,
+        pick(seed, 101, &[0.0f32, 50.0, 500.0]),
+    );
+    e.mem.set_f32(PL_FOLLOW_RADIUS + 4, 256.0);
+    e.mem
+        .set_u32(PL_FOLLOWER_LIMIT + 4, pick(seed, 102, &[0, 2, 10]));
+    e.mem.set_u32(PL_MESSAGE + 4, 0x0101_0d54);
+}
+
+/// The package types the place tests take.
+const PL_TYPES: &[u32] = &[0, 1, 2, 3, 4, 5, 7, 8, 9, 0xc, 0xd, 0xf, 0x10, 0x1c];
+const PL_SEEDS: &[u32] = &[
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+    26, 27, 28, 29, 30, 31,
+];
+
+/// One place case: the world, a pool, a package of `kind` and the actor (an actor of the pool,
+/// another reference or none).
+fn pl_case(e: &mut Engine, kind: u32, seed: u32) -> (PlPool, u32, u32) {
+    pl_case_actor(e, kind, seed, false)
+}
+
+/// [`pl_case`], with an actor always there (`some`) for the functions that call the actor's slots
+/// before any test of it, as the exe does.
+fn pl_case_actor(e: &mut Engine, kind: u32, seed: u32, some: bool) -> (PlPool, u32, u32) {
+    pf_world(e);
+    pl_settings(e, seed);
+    let pool = pl_pool(e, seed);
+    let package = pl_package(e, &pool, kind, seed);
+    let actor = pick(
+        seed,
+        103,
+        &[pool.refs[0], pool.refs[1], pool.refs[0], pool.refs[3], 0],
+    );
+    let actor = if some && actor == 0 {
+        pool.refs[2]
+    } else {
+        actor
+    };
+    // The actors' processes run this package now and then.
+    for r in [pool.refs[0], pool.refs[1], pool.refs[2]] {
+        let process = e.mem.u32(r + 0x68);
+        if process != 0 {
+            let runs = pick(seed ^ r, 104, &[package, package, 0x0101_0f00]);
+            e.mem.set_u32(process + 0x20, runs);
+        }
+    }
+    (pool, package, actor)
+}
+
+trait PlCases {
+    fn pl(self) -> Diff;
+    fn pl_caller(self) -> Diff;
+    fn pl_actor(self) -> Diff;
+    fn pl_actor_word(self, words: &'static [u32]) -> Diff;
+    fn pl_some_actor_word(self, words: &'static [u32]) -> Diff;
+    fn pl_coord(self) -> Diff;
+    fn pl_packages(self) -> Diff;
+}
+
+impl PlCases for Diff {
+    fn pl(self) -> Diff {
+        self.pf()
+            .family(&PATHING)
+            .translation_calls_plainly(&[0x0040_19d0, 0x0040_8860])
+            .ignore_calls(&[0x00ec_6054])
+            .ignore_calls(PL_IN_PLACE)
+            .goes_by_address(PL_BY_ADDRESS)
+    }
+    fn pl_caller(self) -> Diff {
+        self.pl().ignore_calls(PL_OWN_IN_PLACE)
+    }
+    /// A package of each type and an actor.
+    fn pl_actor(self) -> Diff {
+        self.pl_caller()
+            .inputs(&[Input::Of(PL_TYPES), Input::Of(PL_SEEDS)])
+            .setup(|e, case| {
+                let (_, package, actor) = pl_case(e, case.word(0), case.word(1));
+                vec![package, actor]
+            })
+    }
+    /// A package of each type, an actor and one of `words`.
+    fn pl_actor_word(self, words: &'static [u32]) -> Diff {
+        self.pl_caller()
+            .max_cases(4096)
+            .inputs(&[Input::Of(PL_TYPES), Input::Of(PL_SEEDS), Input::Of(words)])
+            .setup(|e, case| {
+                let (_, package, actor) = pl_case(e, case.word(0), case.word(1));
+                vec![package, actor, case.word(2)]
+            })
+    }
+    /// A coordinate getter: [`pl_coord_case`].
+    fn pl_coord(self) -> Diff {
+        pl_coord_case(self)
+    }
+    /// [`PlCases::pl_actor_word`] with an actor always there.
+    fn pl_some_actor_word(self, words: &'static [u32]) -> Diff {
+        self.pl_caller()
+            .max_cases(4096)
+            .inputs(&[Input::Of(PL_TYPES), Input::Of(PL_SEEDS), Input::Of(words)])
+            .setup(|e, case| {
+                let (_, package, actor) = pl_case_actor(e, case.word(0), case.word(1), true);
+                vec![package, actor, case.word(2)]
+            })
+    }
+    /// A package of each type.
+    fn pl_packages(self) -> Diff {
+        self.pl_caller()
+            .inputs(&[Input::Of(PL_TYPES), Input::Of(PL_SEEDS)])
+            .setup(|e, case| {
+                let (_, package, _) = pl_case(e, case.word(0), case.word(1));
+                vec![package]
+            })
+    }
+}
+
+#[test]
+fn pl_second_location_world() {
+    Diff::new(entry!(0x0067_4fd0, package_place::second_location_world(u32, u32) -> u32))
+        .pl_actor()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pl_second_location_cell() {
+    Diff::new(entry!(0x0067_51a0, package_place::second_location_cell(u32, u32) -> u32))
+        .pl_actor()
+        .run()
+        .assert_same();
+}
+
+/// A coordinate getter's case: a package, an output point (filled with a mark) and an actor.
+fn pl_coord_case(d: Diff) -> Diff {
+    d.pl_caller()
+        .inputs(&[Input::Of(PL_TYPES), Input::Of(PL_SEEDS)])
+        .setup(|e, case| {
+            let (_, package, actor) = pl_case(e, case.word(0), case.word(1));
+            let out = e.mem.alloc(12);
+            for k in 0..3 {
+                e.mem.set_u32(out + 4 * k, 0xcccc_cccc);
+            }
+            vec![package, out, actor]
+        })
+}
+
+#[test]
+fn pl_second_location_coord() {
+    Diff::new(entry!(
+        0x0067_5360,
+        package_place::second_location_coord(u32, u32, u32) -> u32
+    ))
+    .pl_coord()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pl_second_location_radius() {
+    Diff::new(entry!(0x0067_5670, package_place::second_location_radius(u32) -> u32))
+        .pl()
+        .ignore_calls(&[0x0067_2dd0])
+        .inputs(&[Input::Of(PL_TYPES), Input::Of(PL_SEEDS)])
+        .setup(|e, case| {
+            let (_, package, _) = pl_case(e, case.word(0), case.word(1));
+            vec![package]
+        })
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pl_second_location_reference() {
+    Diff::new(entry!(0x0067_56a0, package_place::second_location_reference(u32, u32) -> u32))
+        .pl_actor()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pl_search_location_cell() {
+    Diff::new(entry!(0x0067_57e0, package_place::search_location_cell(u32, u32) -> u32))
+        .pl_actor()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pl_search_location_coord() {
+    Diff::new(entry!(
+        0x0067_5830,
+        package_place::search_location_coord(u32, u32, u32) -> u32
+    ))
+    .pl_coord()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pl_search_location_radius() {
+    Diff::new(entry!(0x0067_58a0, package_place::search_location_radius(u32, u32) -> i32))
+        .pl_actor()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pl_compute_initial_target() {
+    Diff::new(entry!(0x0067_59e0, package_place::compute_initial_target(u32, u32) -> u32))
+        .pl_actor()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pl_location_world() {
+    Diff::new(entry!(0x0067_5a50, package_place::location_world(u32, u32) -> u32))
+        .pl_actor()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pl_location_cell() {
+    Diff::new(entry!(0x0067_5c20, package_place::location_cell(u32, u32) -> u32))
+        .pl_actor()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pl_location_coord() {
+    Diff::new(entry!(
+        0x0067_5de0,
+        package_place::location_coord(u32, u32, u32) -> u32
+    ))
+    .pl_coord()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pl_location_reference() {
+    Diff::new(entry!(0x0067_6140, package_place::location_reference(u32, u32) -> u32))
+        .pl_actor()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pl_location_radius_for() {
+    Diff::new(entry!(0x0067_6280, package_place::location_radius_for(u32, u32) -> i32))
+        .pl_caller()
+        .max_cases(1024)
+        .inputs(&[Input::Of(PL_TYPES), Input::Of(PL_SEEDS), Input::Flag])
+        .setup(|e, case| {
+            let (pool, package, actor) = pl_case(e, case.word(0), case.word(1));
+            if case.word(2) != 0 {
+                // A type 0 location without a radius of its own whose reference's base form is the
+                // 0x15 one with a box.
+                let location = e.mem.alloc(0xc);
+                e.mem.set_u32(location + 8, pool.refs[2]);
+                e.mem.set_u32(pool.refs[2] + 0x20, pool.bases[0]);
+                e.mem.set_u32(package + 0x2c, location);
+            }
+            vec![package, actor]
+        })
+        .run()
+        .assert_same();
+}
+
+/// A process for `reference` when it has none (the point flag and the 0x4c8 reference from `seed`).
+fn pl_give_process(e: &mut Engine, reference: u32, held: u32, seed: u32) {
+    let mut process = e.mem.u32(reference + 0x68);
+    if process == 0 {
+        process = e.mem.alloc(0x40);
+        e.mem.set_u32(process, PL_PROC_VT);
+        e.mem.set_u32(reference + 0x68, process);
+    }
+    e.mem.set_u8(process + 0x1c, 1);
+    e.mem.set_u32(process + 0x28, pick(seed, 120, &[0, 1]));
+    e.mem
+        .set_u32(process + 0x30, pick(seed, 121, &[held, 0, held]));
+}
+
+/// The furniture scene of the second location test: a type 0 second location without a radius
+/// whose reference is furniture, the subject (an actor of kind 4, 9 or 1 whose process holds a point
+/// and now and then that reference) in its cell and world space, the actor with a process. Answers
+/// the subject.
+fn pl_furniture_scene(e: &mut Engine, pool: &PlPool, package: u32, actor: u32, seed: u32) -> u32 {
+    let furniture = pool.refs[4];
+    e.mem.set_u32(furniture + 0x20, pool.bases[1]);
+    let location = e.mem.alloc(0xc);
+    e.mem.set_u32(location + 8, furniture);
+    let mut data = e.mem.u32(package + 0x28);
+    if data == 0 {
+        data = e.mem.alloc(0x24);
+        e.mem.set_u32(data, PF_DATA_VTABLE);
+        e.mem.set_u32(package + 0x28, data);
+    }
+    for at in [4, 8, 0xc] {
+        e.mem.set_u32(data + at, location);
+    }
+    let subject = pool.refs[1];
+    e.mem.set_u8(subject + 0x49, pick(seed, 122, &[4u8, 9, 1]));
+    let cell = e.mem.u32(furniture + 0x40);
+    let world = e.mem.u32(furniture + 0x50);
+    e.mem.set_u32(subject + 0x40, cell);
+    e.mem.set_u32(subject + 0x50, world);
+    pl_give_process(e, subject, furniture, seed);
+    pl_give_process(e, actor, furniture, seed ^ 1);
+    subject
+}
+
+/// The "is at the location" tests' extra radius: -1.0 (none), whole and fractional values.
+const PL_EXTRA_RADII: &[u32] = &[0xbf80_0000, 0, 0x4120_0000, 0x42c9_0000, 0xc000_0000];
+
+#[test]
+fn pl_subject_at_second_location() {
+    Diff::new(entry!(
+        0x0067_6390,
+        package_place::subject_at_second_location(u32, u32, u32, u8, f32, u8) -> bool
+    ))
+    .pl_caller()
+    .max_cases(4096)
+    .inputs(&[
+        Input::Of(PL_TYPES),
+        Input::Of(PL_SEEDS),
+        Input::Of(&[0, 1, 2, 3]),
+        Input::Flag,
+    ])
+    .setup(|e, case| {
+        let seed = case.word(1);
+        let (pool, package, actor) = pl_case_actor(e, case.word(0), seed, true);
+        let subject = if case.word(3) != 0 {
+            pl_furniture_scene(e, &pool, package, actor, seed)
+        } else {
+            pick(
+                seed,
+                110,
+                &[pool.refs[1], pool.refs[0], pool.refs[4], 0, pool.refs[2]],
+            )
+        };
+        let extra = pick(seed ^ case.word(2), 111, PL_EXTRA_RADII);
+        vec![
+            package,
+            subject,
+            actor,
+            case.word(2) & 1,
+            extra,
+            case.word(2) >> 1,
+        ]
+    })
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pl_subject_at_location() {
+    Diff::new(entry!(
+        0x0067_68d0,
+        package_place::subject_at_location(u32, u32, u8, f32, u8) -> bool
+    ))
+    .pl_caller()
+    .max_cases(4096)
+    .inputs(&[
+        Input::Of(PL_TYPES),
+        Input::Of(PL_SEEDS),
+        Input::Of(&[0, 1, 2, 3]),
+    ])
+    .setup(|e, case| {
+        let seed = case.word(1);
+        let (pool, package, _) = pl_case(e, case.word(0), seed);
+        let subject = pick(
+            seed,
+            110,
+            &[pool.refs[1], pool.refs[0], pool.refs[4], 0, pool.refs[2]],
+        );
+        let extra = pick(seed ^ case.word(2), 111, PL_EXTRA_RADII);
+        vec![package, subject, case.word(2) & 1, extra, case.word(2) >> 1]
+    })
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pl_actor_at_ref_target() {
+    Diff::new(entry!(0x0067_6e40, package_place::actor_at_ref_target(u32, u32, i32) -> bool))
+        .pl_actor_word(&[0, 15, 0xffff_ff00])
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pl_target_at_location() {
+    Diff::new(entry!(0x0067_73a0, package_place::target_at_location(u32, u32, i32) -> bool))
+        .pl_actor_word(&[0, 15, 0xffff_ff00])
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pl_target_at_second_location() {
+    Diff::new(entry!(0x0067_7570, package_place::target_at_second_location(u32, u32, f32) -> bool))
+        .pl_some_actor_word(&[0xbf80_0000, 0, 0x4348_0000, 0x7fc0_0000])
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pl_follow_target() {
+    Diff::new(entry!(0x0067_80e0, package_place::follow_target(u32, u32, u8) -> u32))
+        .pl_caller()
+        .max_cases(4096)
+        .inputs(&[Input::Of(PL_TYPES), Input::Of(PL_SEEDS), Input::Of(&[0, 1])])
+        .setup(|e, case| {
+            let (pool, package, actor) = pl_case_actor(e, case.word(0), case.word(1), true);
+            // The searching actor has a process (the exe asks it when the player is found).
+            if e.mem.u32(actor + 0x68) == 0 {
+                let process = e.mem.u32(pool.refs[0] + 0x68);
+                let process = if process == 0 {
+                    let p = e.mem.alloc(0x40);
+                    e.mem.set_u32(p, PL_PROC_VT);
+                    p
+                } else {
+                    process
+                };
+                e.mem.set_u32(actor + 0x68, process);
+            }
+            vec![package, actor, case.word(2)]
+        })
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pl_follow_candidate() {
+    Diff::new(entry!(0x0067_84f0, package_place::follow_candidate(u32, u32) -> bool))
+        .pl_caller()
+        .max_cases(1024)
+        .inputs(&[
+            Input::Of(PL_SEEDS),
+            Input::Of(&[0, 1, 2, 3, 4, 5]),
+            Input::Of(&[0, 1, 2]),
+        ])
+        .setup(|e, case| {
+            let seed = case.word(0);
+            let (pool, _, _) = pl_case(e, 1, seed);
+            let reference = pool.refs[case.word(1) as usize];
+            // The candidate's current package: none, one of type 1 or one of type 2.
+            let running = match pick(seed, 112, &[0u32, 1, 2]) {
+                0 => 0,
+                kind => pl_package(e, &pool, kind, seed),
+            };
+            e.mem.set_u32(reference + 0x94, running);
+            if case.word(2) == 0 {
+                return vec![reference, 0];
+            }
+            let context = e.mem.alloc(12);
+            let form = pick(seed, 113, &pool.bases);
+            let form = if case.word(2) == 2 {
+                e.mem.u32(reference + 0x20)
+            } else {
+                form
+            };
+            e.mem.set_u32(context, form);
+            e.mem
+                .set_u32(context + 4, pick(seed, 114, &[pool.refs[0], reference]));
+            e.mem.set_u8(context + 8, pick(seed, 115, &[0u8, 1]));
+            vec![reference, context]
+        })
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pl_radius_actor_to_location() {
+    Diff::new(entry!(
+        0x0067_8670,
+        package_place::radius_actor_to_location(u32, u32, u8) -> f32
+    ))
+    .pl_actor_word(&[0, 1])
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pl_radius_actor_to_ref_target() {
+    Diff::new(entry!(
+        0x0067_87e0,
+        package_place::radius_actor_to_ref_target(u32, u32, u8) -> f32
+    ))
+    .pl_some_actor_word(&[0, 1])
+    .run()
+    .assert_same();
+}
+
+/// The reach adjustment's eye line where the thread's precision decides: the actor's z 1.0, its eye
+/// level 2^-24 and reach -2^-25, the target's z 1.0 and the actor's extent 2.0. Rounded to 24 bits
+/// at each step (the main thread's word) the eye line is 1.0, not above the target; at 53 bits it
+/// is stored as 1 + 2^-23, and half the extent is added. The second case has an eye level of 0
+/// (1.0 either way). Run under both words, so plain double maths on either side shows.
+#[test]
+fn pl_reach_adjustment_precision() {
+    Diff::new(entry!(
+        0x0067_87e0,
+        package_place::radius_actor_to_ref_target(u32, u32, u8) -> f32
+    ))
+    .pl_caller()
+    .inputs(&[Input::Of(&[0, 1])])
+    .setup(|e, case| {
+        let (pool, package, _) = pl_case_actor(e, 0, 3, true);
+        let actor = pool.refs[0];
+        let target = pool.refs[3];
+        e.mem.set_u32(package + 0x30, 0);
+        e.mem.set_u8(actor + 0x48, 1);
+        e.mem.set_u32(actor + 0x58, target);
+        e.mem.set_u8(target + 0x48, 0);
+        e.mem.set_u32(target + 0x20, pool.bases[2]);
+        e.mem.set_f32(target + 0x80, 10.0);
+        e.mem.set_f32(actor + 0x38, 1.0);
+        e.mem.set_f32(target + 0x38, 1.0);
+        let eye = if case.word(0) == 0 {
+            (2.0f32).powi(-24)
+        } else {
+            0.0
+        };
+        e.mem.set_f32(actor + 0x84, eye);
+        e.mem.set_f32(actor + 0x7c, -(2.0f32).powi(-25));
+        e.mem.set_f32(actor + 0xb0, 2.0);
+        vec![package, actor, 0]
+    })
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pl_target_is_actor() {
+    Diff::new(entry!(0x0067_8ec0, package_place::target_is_actor(u32, u32) -> bool))
+        .pl_actor()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pl_actor_process_allows() {
+    Diff::new(entry!(
+        0x0067_7760,
+        package_place::actor_process_allows(u32, u32) -> u8
+    ))
+    .pl_actor()
+    .run()
+    .assert_same();
+}
+
+/// `CalculateProcedureType`'s cases: the place world's, with the line it formats and drops for an
+/// invalid package (264 bytes), `SetPackType`'s own one-line bodies and the location's radius test
+/// (`00454b70`).
+trait PtCases {
+    fn pt(self) -> Diff;
+}
+
+impl PtCases for Diff {
+    fn pt(self) -> Diff {
+        self.pl_caller()
+            .ignore_calls(PF_OWN_IN_PLACE)
+            .ignore_calls(&[0x0045_4b70])
+            .local_at(0x00ec_623a, 0, 0x108)
+    }
+}
+
+/// `CalculateProcedureType` for the package types 0, 1 and 2 (their target, own location and
+/// second location from the pool) with no reference, an actor or another reference.
+#[test]
+fn pl_calculate_procedure_type() {
+    Diff::new(entry!(
+        0x0067_77b0,
+        package_place::calculate_procedure_type(u32, u32)
+    ))
+    .pt()
+    .inputs(&[
+        Input::Of(&[0, 1, 2]),
+        Input::Of(PL_SEEDS),
+        Input::Of(&[0, 1, 2]),
+    ])
+    .setup(|e, case| {
+        let (pool, package, _) = pl_case(e, case.word(0), case.word(1));
+        let reference = [0, pool.refs[0], pool.refs[3]][case.word(2) as usize];
+        vec![package, reference]
+    })
+    .run()
+    .assert_same();
+}
+
+/// The package types past 2: every one of the exe's table, the ones it does not know (0xb, 0x11,
+/// 0x13, 0x19) and types past 0x24 and below 0.
+const PT_FIXED_TYPES: &[u32] = &[
+    3, 4, 5, 6, 7, 8, 9, 10, 0xb, 0xc, 0xd, 0xe, 0xf, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16,
+    0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x30,
+    0x7f, 0x80, 0xff,
+];
+
+#[test]
+fn pl_calculate_procedure_type_fixed() {
+    Diff::new(entry!(
+        0x0067_77b0,
+        package_place::calculate_procedure_type(u32, u32)
+    ))
+    .pt()
+    .inputs(&[Input::Of(PT_FIXED_TYPES), Input::Of(&[0, 1, 2, 3])])
+    .setup(|e, case| {
+        let (_, package, _) = pl_case(e, 3, case.word(1));
+        e.mem.set_u8(package + 0x20, case.word(0) as u8);
+        vec![package, 0]
+    })
+    .run()
+    .assert_same();
+}
+
+/// Form types in, beside and out of the procedure type's tables, and the object types 0 to 0x10.
+const PT_TABLE_VALUES: &[u32] = &[
+    0, 1, 5, 6, 9, 10, 0xb, 0xc, 0xd, 0xe, 0xf, 0x10, 0x14, 0x15, 0x16, 0x1b, 0x1c, 0x1d, 0x20,
+    0x21, 0x22, 0x25, 0x26, 0x27, 0x28, 0x2a, 0x2b, 0x2c, 0x49,
+];
+
+/// `CalculateProcedureType`'s tables: the package types 0 and 2 with a target of each type standing
+/// for each value (a reference's base form of that type, an object of that type, that object
+/// type, or for type 3 the reference handed in, whose base form is of that type).
+#[test]
+fn pl_procedure_type_tables() {
+    Diff::new(entry!(
+        0x0067_77b0,
+        package_place::calculate_procedure_type(u32, u32)
+    ))
+    .pt()
+    .inputs(&[
+        Input::Of(&[0, 2]),
+        Input::Of(&[0, 1, 2, 3]),
+        Input::Of(PT_TABLE_VALUES),
+    ])
+    .setup(|e, case| {
+        let (pool, package, _) = pl_case(e, case.word(0), 5);
+        let value = case.word(2);
+        let reference = pool.refs[0];
+        let base = e.mem.u32(reference + 0x20);
+        e.mem.set_u8(base + 4, value as u8);
+        let target = e.mem.alloc(0x10);
+        e.mem.set_u8(target, case.word(1) as u8);
+        let held = match case.word(1) {
+            0 => reference,
+            1 => base,
+            2 => value,
+            _ => 0,
+        };
+        e.mem.set_u32(target + 4, held);
+        e.mem.set_u32(package + 0x30, target);
+        vec![package, reference]
+    })
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn pl_set_pack_flag_10000() {
+    Diff::new(entry!(0x0067_4f30, package::set_pack_flag_10000(u32, u8)))
+        .pl()
+        .inputs(&[
+            Input::Of(PF_WORDS),
+            Input::Of(PF_BYTES),
+            Input::Of(&[0x0001_2345, 0xff00_0001, 0xfeff_ffff]),
+        ])
+        .setup(|e, case| {
+            world(e);
+            let p = pf_flags(e, case.word(0));
+            e.mem.set_u32(p, VTABLE);
+            e.mem.set_u32(p + 0xc, case.word(2));
+            vec![p, case.word(1)]
+        })
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pl_use_weapon_data_held() {
+    Diff::new(entry!(0x0067_58f0, package::use_weapon_data_held(u32) -> u32))
+        .pl_packages()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pl_patrol_data() {
+    Diff::new(entry!(0x0067_5920, package::patrol_data(u32) -> u32))
+        .pl_packages()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pl_follow_data() {
+    Diff::new(entry!(0x0067_5950, package::follow_data(u32) -> u32))
+        .pl_packages()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pl_type_e_data() {
+    Diff::new(entry!(0x0067_5980, package::type_e_data(u32) -> u32))
+        .pl_caller()
+        .inputs(&[Input::Of(&[0xe, 0xd, 1, 0]), Input::Of(PL_SEEDS)])
+        .setup(|e, case| {
+            let (_, package, _) = pl_case(e, case.word(0), case.word(1));
+            vec![package]
+        })
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pl_escort_data() {
+    Diff::new(entry!(0x0067_59b0, package::escort_data(u32) -> u32))
+        .pl_packages()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pl_escort_follow_distance() {
+    Diff::new(entry!(0x0067_84c0, package::escort_follow_distance(u32) -> u32))
+        .pl_packages()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pl_is_interrupt_package() {
+    Diff::new(entry!(0x0067_8610, package::is_interrupt_package(u32) -> bool))
+        .pl()
+        .inputs(&[Input::Of(&[
+            0, 0x11, 0x12, 0x15, 0x19, 0x1a, 0x1b, 0x1d, 0x1e, 0x1f, 0x22, 0x24, 0x25, 0xff, 0x80,
+        ])])
+        .setup(|e, case| {
+            world(e);
+            let p = pf_flags(e, 0);
+            e.mem.set_u8(p + 0x20, case.word(0) as u8);
+            vec![p]
+        })
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn pl_should_reserve_target() {
+    Diff::new(entry!(0x0067_8d00, package::should_reserve_target(u32) -> bool))
+        .pl()
+        .inputs(&[Input::Of(&[
+            0,
+            1,
+            2,
+            3,
+            5,
+            6,
+            0x19,
+            0x1a,
+            0x1b,
+            0xffff_ffff,
+            0x8000_0002,
+        ])])
+        .setup(|e, case| {
+            world(e);
+            let p = pf_flags(e, 0);
+            e.mem.set_u32(p + 0x18, case.word(0));
+            vec![p]
+        })
+        .run()
+        .assert_same();
+}
+
+/// The form types the object type functions tell apart, and a few they don't.
+const PO_FORM_TYPES: &[u32] = &[
+    0x13, 0x14, 0x15, 0x16, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x26, 0x27, 0x28, 0x29,
+    0x2a, 0x2b, 0x2c, 0x2e, 0x2f, 0x32, 0x67, 0x6c, 0x73, 0x74, 0x70,
+];
+
+/// A form of `kind`: its member's flag and the type 0x28 kind byte (+0xf4) by `variant`, the
+/// effect list's three test bytes.
+fn po_form(e: &mut Engine, kind: u32, variant: u32) -> u32 {
+    let f = e.mem.alloc(0x100);
+    e.mem.set_u32(f, PL_FORM_VT);
+    e.mem.set_u8(f + 4, kind as u8);
+    e.mem.set_u32(f + 0x3c, PL_MEMBER_VT);
+    e.mem.set_u8(f + 0x40, (variant & 1) as u8);
+    e.mem.set_u8(
+        f + 0xf4,
+        [0xffu8, 0, 2, 3, 13, 14, 0x80, 1][(variant & 7) as usize],
+    );
+    for k in 0..3 {
+        e.mem
+            .set_u8(f + 0x24 + 0x10 + k, ((variant >> k) & 1) as u8);
+    }
+    f
+}
+
+#[test]
+fn po_object_type_from_form() {
+    Diff::new(entry!(0x0067_9ba0, package::object_type_from_form(u32) -> i32))
+        .pl()
+        .inputs(&[
+            Input::Of(PO_FORM_TYPES),
+            Input::Of(&[0, 1, 2, 3, 4, 5, 6, 7, 8]),
+        ])
+        .setup(|e, case| {
+            po_world(e);
+            if case.word(1) == 8 {
+                return vec![0];
+            }
+            vec![po_form(e, case.word(0), case.word(1))]
+        })
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn po_form_matches_object_type() {
+    Diff::new(entry!(0x0067_9e00, package::form_matches_object_type(u32, i32) -> bool))
+        .pl()
+        .max_cases(8192)
+        .inputs(&[
+            Input::Of(PO_FORM_TYPES),
+            Input::Of(&[
+                0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 22, 23,
+                24, 25, 26, 27, 28, 29,
+            ]),
+            Input::Of(&[0, 1, 2, 3, 4, 5, 6, 7, 8]),
+        ])
+        .setup(|e, case| {
+            po_world(e);
+            if case.word(2) == 8 {
+                return vec![0, case.word(1)];
+            }
+            vec![po_form(e, case.word(0), case.word(2)), case.word(1)]
+        })
+        .run()
+        .assert_same();
+}
+
+/// The save functions' world: the save/load object (its version byte, position and current
+/// forms' records), the size logging flag, the raw save and load, the save buffer's write and
+/// read, the location's and target's save functions and the data object's slots, each leaving a
+/// mark.
+const PS_SAVE: u32 = 0x0302_0400;
+const PS_DATA_VT: u32 = 0x0302_0600;
+const PS_FN: u32 = 0x00ff_e000;
+
+fn ps_world(e: &mut Engine, seed: u32) {
+    pf_world(e);
+    // The form map finds a form with the test vtable (its name slot answers).
+    e.mem.set_u32(FORM_MAP, 0x0101_0400);
+    set_found(e, true);
+    let named = form(e, 0x49, 0, 0x0001_2345);
+    e.mem.set_u32(LOOKUP_VALUE, named);
+    e.mem.set_u32(SAVE_LOAD_GAME, PS_SAVE);
+    e.mem.set_u8(
+        PS_SAVE + 0x80,
+        pick(seed, 1, &[0x1e, 0x1f, 0x40, 0x59, 0x5a]),
+    );
+    // The stream position is the address the next bytes go to (the block length is patched there).
+    let stream = e.mem.alloc(0x400);
+    e.mem.set_u32(PS_SAVE + 0x14, stream);
+    e.mem.set_u8(0x011d_e4e8 + 4, pick(seed, 2, &[0u8, 1]));
+    // The records of the forms being loaded and saved (the form id, flags at +5, version at +9).
+    for (at, k) in [(0x84u32, 3u32), (0x88, 4)] {
+        let record = if pick(seed, k, &[false, true]) {
+            let r = e.mem.alloc(0x10);
+            e.mem.set_u32(r, 0x0001_2345);
+            e.mem.set_u32(r + 5, 0x0000_0410);
+            e.mem.set_u8(r + 9, 0x52);
+            r
+        } else {
+            0
+        };
+        e.mem.set_u32(PS_SAVE + at, record);
+    }
+    // The raw save and load move the stream position by the size (the load from a pattern, with
+    // the BLOK tag where the seed says so).
+    e.register(0x0085_79b0, |e, a| {
+        let p = e.mem.u32(a[0] + 0x14);
+        e.mem.set_u32(a[0] + 0x14, p.wrapping_add(a[2]));
+        e.mem
+            .set_u32(a[0] + 0x20, e.mem.u32(a[0] + 0x20) ^ e.mem.u32(a[1]));
+        ret(0)
+    });
+    let tag: u32 = pick(seed, 5, &[0x424c_4f4b, 0x424c_4f4b, 0x1234_5678]);
+    e.mem.set_u32(PL_STATE + 0x54, tag);
+    e.mem
+        .set_u32(PL_STATE + 0x58, pick(seed, 6, &[19, 23, 27, 0x20, 2]));
+    e.register(0x0085_79e0, |e, a| {
+        let tag = e.mem.u32(PL_STATE + 0x54);
+        let length = e.mem.u32(PL_STATE + 0x58) as u16;
+        let p = e.mem.u32(a[0] + 0x14);
+        for k in 0..a[2] {
+            let byte = if a[2] == 4 && k < 4 && e.mem.u32(a[0] + 0x24) == 0 {
+                tag.to_le_bytes()[k as usize]
+            } else {
+                (p.wrapping_add(k).wrapping_mul(0x3b) >> 2) as u8
+            };
+            e.mem.set_u8(a[1] + k, byte);
+        }
+        if a[2] == 2 {
+            // The block length: what is read for some parts, more or less for the others.
+            e.mem.set_u16(a[1], length);
+        }
+        if a[2] == 1 {
+            e.mem.set_u8(a[1], (p & 7) as u8);
+        }
+        e.mem.set_u32(a[0] + 0x24, 1);
+        e.mem.set_u32(a[0] + 0x14, p.wrapping_add(a[2]));
+        ret(0)
+    });
+    e.register(0x0086_5e50, |e, a| {
+        e.mem
+            .set_u32(a[0] + 4, e.mem.u32(a[0] + 4).wrapping_add(a[2]));
+        e.mem
+            .set_u32(a[0] + 8, e.mem.u32(a[0] + 8) ^ e.mem.u32(a[1]));
+        ret(0)
+    });
+    e.register(0x0086_4980, |e, a| {
+        let p = e.mem.u32(a[0] + 4);
+        for k in 0..a[2] {
+            e.mem
+                .set_u8(a[1] + k, (p.wrapping_add(k).wrapping_mul(0x51) >> 3) as u8);
+        }
+        if a[2] == 1 {
+            // The parts byte: the data object's bit only for a package that has one.
+            let mask = e.mem.u8(PL_STATE + 0x50);
+            e.mem.set_u8(a[1], (p as u8 | 1) & mask);
+        }
+        e.mem.set_u32(a[0] + 4, p.wrapping_add(a[2]));
+        ret(0)
+    });
+    e.register(0x0067_fa00, ps_part::<0>);
+    e.register(0x0067_faa0, ps_part::<1>);
+    e.register(0x0067_fb20, ps_part::<2>);
+    e.register(0x0067_fb60, ps_part::<3>);
+    e.register(0x0067_fbe0, ps_part::<4>);
+    e.register(0x0067_fc50, ps_part::<5>);
+    // The target's save functions run for real: the old save's numeric id writer and reader move
+    // the stream like the raw ones; the save buffer's form id and the load buffer's form id reader.
+    e.register(0x0085_7a10, |e, a| {
+        let p = e.mem.u32(a[0] + 0x14);
+        e.mem.set_u32(a[0] + 0x14, p.wrapping_add(a[2]));
+        e.mem
+            .set_u32(a[0] + 0x28, e.mem.u32(a[0] + 0x28) ^ e.mem.u32(a[1]));
+        ret(0)
+    });
+    e.register(0x0085_7aa0, |e, a| {
+        let p = e.mem.u32(a[0] + 0x14);
+        e.mem.set_u32(a[1], p.wrapping_mul(0x9e37_79b9) >> 4);
+        e.mem.set_u32(a[0] + 0x14, p.wrapping_add(a[2]));
+        ret(1)
+    });
+    e.register(0x0086_5df0, |e, a| {
+        e.mem.set_u32(a[0] + 4, e.mem.u32(a[0] + 4).wrapping_add(4));
+        e.mem.set_u32(a[0] + 0xc, e.mem.u32(a[0] + 0xc) ^ a[1]);
+        ret(0)
+    });
+    e.register(0x0086_48e0, |e, a| {
+        let p = e.mem.u32(a[0] + 4);
+        e.mem.set_u32(a[1], p.wrapping_mul(0x85eb_ca6b) >> 3);
+        e.mem.set_u32(a[0] + 4, p.wrapping_add(4));
+        ret(0)
+    });
+    e.register(0x0067_f990, |e, a| ret(u32::from(e.mem.u8(a[0])) + 9));
+    for slot in [0x14u32, 0x18, 0x1c] {
+        e.mem.set_u32(PS_DATA_VT + slot, PS_FN + slot);
+    }
+    e.register(PS_FN + 0x14, ps_slot::<0x14>);
+    e.register(PS_FN + 0x18, ps_slot::<0x18>);
+    e.register(PS_FN + 0x1c, ps_slot::<0x1c>);
+}
+
+/// The location's `K`th save function: a mark in the object, the stream moved on.
+fn ps_part<const K: u32>(e: &mut Engine, a: &[u32]) -> Ret {
+    let buffer = a.get(1).copied().unwrap_or(0);
+    e.mem
+        .set_u32(a[0] + 8, 0x5a00_0000 | K << 8 | (buffer & 0xff));
+    let p = e.mem.u32(PS_SAVE + 0x14);
+    e.mem.set_u32(PS_SAVE + 0x14, p.wrapping_add(4));
+    ret(0)
+}
+
+/// The data object's slot `S`: a mark in the object.
+fn ps_slot<const S: u32>(e: &mut Engine, a: &[u32]) -> Ret {
+    e.mem.set_u32(a[0] + 0x20, S << 16 | (a[1] & 0xffff));
+    ret(0)
+}
+
+/// A package for the save functions: its id (created or not), flags, procedure word, and a
+/// location, target and data object each now and then.
+fn ps_package(e: &mut Engine, seed: u32) -> u32 {
+    let p = e.mem.alloc(0x80);
+    e.mem.set_u32(p, VTABLE);
+    e.mem.set_u8(p + 4, PACKAGE_FORM_TYPE);
+    e.mem.set_u32(
+        p + 0xc,
+        pick(
+            seed,
+            10,
+            &[0x0001_2345, 0xff00_0001, 0xfeff_ffff, 0xff12_3456],
+        ),
+    );
+    e.mem.set_u32(p + 0x18, mix(seed, 11));
+    e.mem.set_u32(p + 0x1c, pick(seed, 12, PF_WORDS));
+    e.mem.set_u32(p + 0x20, mix(seed, 13));
+    e.mem.set_u32(p + 0x24, mix(seed, 14));
+    for (at, size, k) in [(0x2cu32, 0xcu32, 15u32), (0x30, 0x10, 16), (0x28, 0x24, 17)] {
+        if pick(seed, k, &[false, true, true]) {
+            let object = e.mem.alloc(size);
+            e.mem.set_u8(object, pick(seed, k + 10, &[0u8, 3, 7]));
+            if at == 0x28 {
+                e.mem.set_u32(object, PS_DATA_VT);
+            }
+            e.mem.set_u32(p + at, object);
+        }
+    }
+    let mask = if e.mem.u32(p + 0x28) != 0 { 7 } else { 3 };
+    e.mem.set_u8(PL_STATE + 0x50, mask);
+    p
+}
+
+const PS_SEEDS: &[u32] = &[
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+    26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47,
+];
+
+trait PsCases {
+    fn ps(self) -> Diff;
+    fn ps_buffer(self) -> Diff;
+}
+
+impl PsCases for Diff {
+    /// A package and the save/load object from each seed.
+    fn ps(self) -> Diff {
+        self.pl()
+            .goes_by_address(&[0x0086_5df0])
+            .inputs(&[Input::Of(PS_SEEDS)])
+            .setup(|e, case| {
+                ps_world(e, case.word(0));
+                vec![ps_package(e, case.word(0))]
+            })
+    }
+    /// A package and a save buffer (its position, save kind at +0x17 and flags at +0x2c).
+    fn ps_buffer(self) -> Diff {
+        self.pl()
+            .goes_by_address(&[0x0086_5df0])
+            .inputs(&[Input::Of(PS_SEEDS), Input::Of(PF_WORDS)])
+            .setup(|e, case| {
+                ps_world(e, case.word(0));
+                let p = ps_package(e, case.word(0));
+                let buffer = e.mem.alloc(0x40);
+                e.mem.set_u32(buffer + 0x17, case.word(1));
+                e.mem.set_u32(buffer + 0x2c, case.word(1).rotate_left(7));
+                vec![p, buffer]
+            })
+    }
+}
+
+#[test]
+fn ps_save_size() {
+    Diff::new(entry!(0x0067_8fd0, package_save::save_size(u32) -> u16))
+        .ps()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn ps_save_old() {
+    Diff::new(entry!(0x0067_9120, package_save::save_old(u32)))
+        .ps()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn ps_load_old() {
+    Diff::new(entry!(0x0067_9340, package_save::load_old(u32)))
+        .ps()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn ps_after_load() {
+    Diff::new(entry!(0x0067_96c0, package_save::after_load(u32)))
+        .ps()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn ps_load_form_flags() {
+    Diff::new(entry!(
+        0x0067_9700,
+        package_save::load_form_flags(u32, u32, u32)
+    ))
+    .pl()
+    .inputs(&[
+        Input::Of(PS_SEEDS),
+        Input::Of(&[0, 0x8000_0000, 0x4000_0000, 0xc000_0000, 0x0000_0020]),
+    ])
+    .setup(|e, case| {
+        ps_world(e, case.word(0));
+        vec![ps_package(e, case.word(0)), case.word(1), 0]
+    })
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn ps_clear_form_flags() {
+    Diff::new(entry!(
+        0x0067_9760,
+        package_save::clear_form_flags(u32, u32)
+    ))
+    .pl()
+    .inputs(&[
+        Input::Of(PS_SEEDS),
+        Input::Of(&[0, 0x8000_0000, 0x4000_0000, 0xc000_0000, 0x0000_0020]),
+    ])
+    .setup(|e, case| {
+        ps_world(e, case.word(0));
+        vec![ps_package(e, case.word(0)), case.word(1)]
+    })
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn ps_save_game() {
+    Diff::new(entry!(0x0067_97c0, package_save::save_game(u32, u32)))
+        .ps_buffer()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn ps_load_game() {
+    Diff::new(entry!(0x0067_98c0, package_save::load_game(u32, u32)))
+        .ps_buffer()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn ps_init_load_game() {
+    Diff::new(entry!(0x0067_9a90, package_save::init_load_game(u32, u32)))
+        .ps_buffer()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn ps_clear_loaded_flags() {
+    Diff::new(entry!(
+        0x0067_9b10,
+        package_save::clear_loaded_flags(u32, u32)
+    ))
+    .ps_buffer()
+    .run()
+    .assert_same();
+}
+
+// ---- `PackageTarget` (`package_target`) ----
+
+/// Others' one-line bodies the target's functions do in place: the value's getter and setter, the
+/// radius's, a form's id and the chunk's zeroing (`memset`'s wrapper).
+const TG_IN_PLACE: &[u32] = &[
+    0x0044_ddc0,
+    0x0040_3550,
+    0x0084_d030,
+    0x0063_f790,
+    0x0084_e3a0,
+    0x0040_3d30,
+];
+/// The target's own one-line bodies its callers do in place (its type, getters and setters):
+/// listed only in callers' tests.
+const TG_OWN_IN_PLACE: &[u32] = &[
+    0x0051_9b00,
+    0x0068_0020,
+    0x0068_0050,
+    0x0068_0080,
+    0x0068_0110,
+    0x0068_0140,
+    0x0068_0170,
+];
+const TG_SEEDS: &[u32] = &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+/// The words the type setter and the word setters take: the types, ones whose low byte is a type,
+/// a form.
+const TG_WORDS: &[u32] = &[0, 1, 2, 3, 4, 0xff, 0x100, 0x102, 0xffff_ffff, 0x0101_0e00];
+
+/// A target from `seed`: type 0 to 3 (or 0xff), for types 0 and 1 a form of its own (id from the
+/// seed) or none, for type 2 an object type, else a word; a value and a radius (a signalling NaN,
+/// a quiet one, -0.0 among them).
+fn tg_target(e: &mut Engine, seed: u32) -> u32 {
+    let t = e.mem.alloc(0x10);
+    let kind = pick(seed, 40, &[0u8, 1, 2, 3, 0, 1, 0xff]);
+    e.mem.set_u8(t, kind);
+    let held = match kind {
+        0 | 1 if pick(seed, 41, &[true, true, false]) => {
+            let form = e.mem.alloc(0x20);
+            e.mem.set_u32(form, VTABLE);
+            e.mem.set_u32(form + 0xc, mix(seed, 42) | 0x0100_0000);
+            form
+        }
+        0 | 1 => 0,
+        2 => pick(seed, 43, &[0, 0xe, 0xf, 0x10]),
+        _ => mix(seed, 44),
+    };
+    e.mem.set_u32(t + 4, held);
+    e.mem
+        .set_u32(t + 8, pick(seed, 45, &[0, 5, 0xffff_ffff, 0x8000_0000]));
+    e.mem.set_u32(
+        t + 0xc,
+        pick(
+            seed,
+            46,
+            &[
+                0,
+                0x4020_0000,
+                0xbf80_0000,
+                0x7f80_0001,
+                0x7fc0_0000,
+                0x8000_0000,
+            ],
+        ),
+    );
+    t
+}
+
+trait TgCases {
+    fn tg(self) -> Diff;
+    fn tg_caller(self) -> Diff;
+    fn tg_one(self) -> Diff;
+    fn tg_word(self) -> Diff;
+    fn tg_pair(self) -> Diff;
+    fn tg_saved(self) -> Diff;
+}
+
+impl TgCases for Diff {
+    /// The getters and setters: the type byte's getter (`00519b00`) in place.
+    fn tg(self) -> Diff {
+        self.forms()
+            .ignore_calls(TG_IN_PLACE)
+            .ignore_calls(&[0x0051_9b00])
+    }
+    /// The functions that do the target's own getters and word setters in place.
+    fn tg_caller(self) -> Diff {
+        self.tg().ignore_calls(TG_OWN_IN_PLACE)
+    }
+    /// A target from each seed.
+    fn tg_one(self) -> Diff {
+        self.inputs(&[Input::Of(TG_SEEDS)]).setup(|e, case| {
+            world(e);
+            vec![tg_target(e, case.word(0))]
+        })
+    }
+    /// A target from each seed and one of [`TG_WORDS`].
+    fn tg_word(self) -> Diff {
+        self.inputs(&[Input::Of(TG_SEEDS), Input::Of(TG_WORDS)])
+            .setup(|e, case| {
+                world(e);
+                vec![tg_target(e, case.word(0)), case.word(1)]
+            })
+    }
+    /// A target and another: none, a copy of it, the copy with one field changed (the type, the
+    /// word, the value, the radius to its other zero or to a NaN), or one from another seed.
+    fn tg_pair(self) -> Diff {
+        self.inputs(&[Input::Of(TG_SEEDS), Input::Of(&[0, 1, 2, 3, 4, 5, 6, 7])])
+            .setup(|e, case| {
+                world(e);
+                let a = tg_target(e, case.word(0));
+                let b = match case.word(1) {
+                    0 => 0,
+                    7 => tg_target(e, case.word(0) ^ 0x35),
+                    change => {
+                        let b = e.mem.alloc(0x10);
+                        for k in 0..4 {
+                            let w = e.mem.u32(a + 4 * k);
+                            e.mem.set_u32(b + 4 * k, w);
+                        }
+                        match change {
+                            2 => e.mem.set_u8(b, e.mem.u8(a) ^ 1),
+                            3 => e.mem.set_u32(b + 4, e.mem.u32(a + 4) ^ 0x40),
+                            4 => e.mem.set_u32(b + 8, e.mem.u32(a + 8) ^ 1),
+                            5 => e.mem.set_u32(b + 0xc, e.mem.u32(a + 0xc) ^ 0x8000_0000),
+                            6 => e.mem.set_u32(b + 0xc, 0x7fc0_0000),
+                            _ => {}
+                        }
+                        b
+                    }
+                };
+                vec![a, b]
+            })
+    }
+    /// A target from each seed and the save world (the old save object and the buffers).
+    fn tg_saved(self) -> Diff {
+        self.goes_by_address(&[0x0086_5df0])
+            .inputs(&[Input::Of(TG_SEEDS)])
+            .setup(|e, case| {
+                ps_world(e, case.word(0));
+                let buffer = e.mem.alloc(0x40);
+                vec![tg_target(e, case.word(0)), buffer]
+            })
+    }
+}
+
+#[test]
+fn tg_target_type() {
+    Diff::new(entry!(0x0051_9b00, package_target::targ_type(u32) -> u8))
+        .forms()
+        .ignore_calls(TG_IN_PLACE)
+        .tg_one()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn tg_construct() {
+    Diff::new(entry!(0x0067_ff70, package_target::construct(u32) -> u32))
+        .tg()
+        .tg_one()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn tg_assign() {
+    Diff::new(entry!(0x0067_ffa0, package_target::assign(u32, u32) -> u32))
+        .tg_caller()
+        .inputs(&[Input::Of(TG_SEEDS), Input::Of(TG_SEEDS)])
+        .setup(|e, case| {
+            world(e);
+            let a = tg_target(e, case.word(0));
+            let b = tg_target(e, case.word(1) ^ 0x77);
+            vec![a, b]
+        })
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn tg_reference() {
+    Diff::new(entry!(0x0068_0020, package_target::targ_reference(u32) -> u32))
+        .tg()
+        .tg_one()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn tg_object() {
+    Diff::new(entry!(0x0068_0050, package_target::targ_object(u32) -> u32))
+        .tg()
+        .tg_one()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn tg_object_type() {
+    Diff::new(entry!(0x0068_0080, package_target::targ_object_type(u32) -> u32))
+        .tg()
+        .tg_one()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn tg_set_type() {
+    Diff::new(entry!(0x0068_00b0, package_target::set_targ_type(u32, u32)))
+        .tg()
+        .tg_word()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn tg_set_reference() {
+    Diff::new(entry!(
+        0x0068_0110,
+        package_target::set_targ_reference(u32, u32)
+    ))
+    .tg()
+    .tg_word()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn tg_set_object() {
+    Diff::new(entry!(
+        0x0068_0140,
+        package_target::set_targ_object(u32, u32)
+    ))
+    .tg()
+    .tg_word()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn tg_set_object_type() {
+    Diff::new(entry!(
+        0x0068_0170,
+        package_target::set_targ_object_type(u32, u32)
+    ))
+    .tg()
+    .tg_word()
+    .run()
+    .assert_same();
+}
+
+#[test]
+fn tg_copy() {
+    Diff::new(entry!(0x0068_01a0, package_target::copy(u32, u32)))
+        .tg_caller()
+        .tg_pair()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn tg_compare() {
+    Diff::new(entry!(0x0068_0220, package_target::compare(u32, u32) -> u8))
+        .tg_caller()
+        .tg_pair()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn tg_save() {
+    Diff::new(entry!(0x0068_02f0, package_target::save(u32, u32)))
+        .tg_caller()
+        .local_at(0x0048_5990, 1, 0x10)
+        .local_at(0x0067_ff10, 0, 0x10)
+        .inputs(&[Input::Of(TG_SEEDS), Input::Flag])
+        .setup(|e, case| {
+            world(e);
+            record_buffer(e);
+            e.mem.set_u8(BIG_ENDIAN, case.word(1) as u8);
+            vec![tg_target(e, case.word(0)), 0x5444_5450]
+        })
+        .run()
+        .assert_same();
+}
+
+/// `InitItem` for each target, with an owner named or not (the package always hands itself), the lookup finding a form or
+/// not and the cast answering a reference or none.
+#[test]
+fn tg_init_item() {
+    Diff::new(entry!(0x0068_03b0, package_target::init_item(u32, u32)))
+        .tg_caller()
+        .local_at(0x0048_5d50, 0, 4)
+        .inputs(&[
+            Input::Of(TG_SEEDS),
+            Input::Of(&[1, 2]),
+            Input::Flag,
+            Input::Flag,
+        ])
+        .setup(|e, case| {
+            ps_world(e, case.word(0));
+            set_found(e, case.word(2) != 0);
+            set_cast(
+                e,
+                0x0118_41cc,
+                if case.word(3) != 0 { 0x0101_0e40 } else { 0 },
+            );
+            let target = tg_target(e, case.word(0));
+            // The word at +4 is the form id the record held.
+            e.mem.set_u32(target + 4, mix(case.word(0), 47));
+            let owner = pf_package(e, 0, case.word(0));
+            e.mem.set_u32(owner + 0x30, u32::from(case.word(1) == 2));
+            vec![target, owner]
+        })
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn tg_save_size() {
+    Diff::new(entry!(0x0068_0520, package_target::save_size(u32) -> u16))
+        .tg()
+        .tg_one()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn tg_save_old() {
+    Diff::new(entry!(0x0068_0590, package_target::save_old(u32)))
+        .tg()
+        .local_at(0x0085_7a10, 1, 4)
+        .tg_saved()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn tg_load_old() {
+    Diff::new(entry!(0x0068_0640, package_target::load_old(u32)))
+        .tg()
+        .local_at(0x0085_7aa0, 1, 4)
+        .tg_saved()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn tg_after_load() {
+    Diff::new(entry!(0x0068_06e0, package_target::after_load(u32)))
+        .tg()
+        .tg_saved()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn tg_save_game() {
+    Diff::new(entry!(0x0068_0720, package_target::save_game(u32, u32)))
+        .tg()
+        .tg_saved()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn tg_load_game() {
+    Diff::new(entry!(0x0068_07b0, package_target::load_game(u32, u32)))
+        .tg()
+        .tg_saved()
+        .run()
+        .assert_same();
+}
+
+#[test]
+fn tg_init_load_game() {
+    Diff::new(entry!(
+        0x0068_0830,
+        package_target::init_load_game(u32, u32)
+    ))
+    .tg()
+    .tg_saved()
+    .run()
+    .assert_same();
 }

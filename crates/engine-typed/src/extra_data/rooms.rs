@@ -11,8 +11,8 @@
 
 use super::links::{add_unless_held, is_empty, new_by, remove_item, LIST_ADD_HEAD};
 use super::{
-    access, cell_refs, extra_init, first_of_kind, free_when, list_add, list_remove, new_object,
-    read_word, records, setters, word_at, EXTRA_PAYLOAD, FAMILY, OPERATOR_DELETE,
+    access, arrays, cell_refs, extra_init, first_of_kind, free_when, list_add, list_remove,
+    new_object, read_word, records, setters, word_at, EXTRA_PAYLOAD, FAMILY, OPERATOR_DELETE,
 };
 use engine_core::{args, typed_call, Engine};
 
@@ -49,13 +49,10 @@ const EXTRA_PORTAL_INIT: u32 = 0x0043_5820;
 const EXTRA_ROOM_INIT: u32 = 0x0043_58a0;
 const GUARDED_REF_DATA_INIT: u32 = 0x0043_0f30;
 /// The decal list's add (`thiscall(extra, reference, intersection, normal)`), the reflect lists'
-/// remove (`thiscall(extra, reference)`) and flag set (`thiscall(extra, reference, flags)`), the
-/// guards' add (`thiscall(extra, guard)`) and their two-word method.
+/// remove (`thiscall(extra, reference)`) and flag set (`thiscall(extra, reference, flags)`).
 const DECAL_REFS_ADD: u32 = 0x0043_4480;
 const REFLECT_REFS_REMOVE: u32 = 0x0043_4800;
 const REFLECT_REFS_SET_FLAGS: u32 = 0x0043_48a0;
-const GUARDED_REF_DATA_ADD_GUARD: u32 = 0x0043_10d0;
-const GUARDED_REF_DATA_TWO_WORDS: u32 = 0x0043_1120;
 /// `PatrolRefData::Compare` (`thiscall(data, other)`: true when they differ) and its destructor's
 /// body (`thiscall(data)`).
 const PATROL_DATA_COMPARE: u32 = 0x0067_c720;
@@ -64,11 +61,9 @@ const PATROL_DATA_DROP: u32 = 0x0067_c670;
 const LIST_DROP: u32 = 0x0046_ffb0;
 /// `NiPointer<T>::operator=(T*)` (`thiscall(at, object)`).
 const NI_POINTER_ASSIGN: u32 = 0x0066_b0d0;
-/// The master room search's visited set (`NiTMap<TESObjectREFR *, bool>`, 0x10 bytes): its
-/// constructor (`thiscall(set, hash size)`), destructor body, `GetAt(key, &value)` and
+/// The master room search's visited set (`NiTMap<TESObjectREFR *, bool>`, 0x10 bytes; its
+/// constructor and destructor body the part 5 file's, [`super::arrays`]): `GetAt(key, &value)` and
 /// `SetAt(key, value)`.
-const VISITED_NEW: u32 = 0x0042_f4e0;
-const VISITED_DROP: u32 = 0x0042_fe80;
 const VISITED_FIND: u32 = 0x0057_c850;
 const VISITED_INSERT: u32 = 0x0084_d310;
 
@@ -874,13 +869,21 @@ pub fn master_room(e: &mut Engine, this: u32) -> u32 {
         return 0;
     }
     e.with_stack(0x10, |e, visited| {
-        e.call(VISITED_NEW, &args![visited, 0x25u32]);
+        typed_call!(
+            FAMILY,
+            0x0042_f4e0,
+            arrays::refr_map_new(e, visited.addr(), 0x25)
+        );
         let master = typed_call!(
             FAMILY,
             0x0042_0950,
             find_master_room(e, this, visited.addr())
         );
-        e.call(VISITED_DROP, &args![visited]);
+        typed_call!(
+            FAMILY,
+            0x0042_fe80,
+            arrays::refr_map_drop(e, visited.addr())
+        );
         master
     })
 }
@@ -1126,7 +1129,11 @@ pub fn add_guard(e: &mut Engine, this: u32, guard: u32) {
         extra = new_by(e, 0x1c, GUARDED_REF_DATA_INIT);
         list_add(e, this, extra);
     }
-    e.call(GUARDED_REF_DATA_ADD_GUARD, &args![extra, guard]);
+    typed_call!(
+        FAMILY,
+        0x0043_10d0,
+        super::objects::guarded_add_guard(e, extra, guard)
+    );
 }
 
 // Typed from 004213c0
@@ -1134,6 +1141,10 @@ pub fn add_guard(e: &mut Engine, this: u32, guard: u32) {
 pub fn guard_two_words(e: &mut Engine, this: u32, first: u32, second: u32) {
     let extra = first_of_kind(e, this, KIND_GUARDED_REF_DATA);
     if extra != 0 {
-        e.call(GUARDED_REF_DATA_TWO_WORDS, &args![extra, first, second]);
+        typed_call!(
+            FAMILY,
+            0x0043_1120,
+            super::objects::guarded_notify(e, extra, first, second)
+        );
     }
 }
