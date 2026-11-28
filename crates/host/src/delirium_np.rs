@@ -1255,15 +1255,22 @@ pub(crate) fn put_on(np: &mut ragdoll_core::np::Np, drawn: &[(M3, V3)], moving: 
 /// 25 N s a flinch or a small step, not GTA IV's pistol lurch: Patrick's 22:38 clip).
 pub(crate) const SHOT_IMPULSE_REF: f32 = 60.0;
 
+/// The most of Delirium's own shot force a hit gets: at 2.67 times it (the self-test's 160 N s
+/// knockdown) Delirium's fall flung the head at 8.8 m/s 0.1 s on in every flat knockdown, the
+/// trench's foot at 10.3 and the slope's forearm at 9.8 (Patrick's PC run on 538053e); twice it is
+/// still well past the force its fall takes (a knockdown that stays up is let fall all the same,
+/// [`KNOCK_FALL_BY`]).
+pub(crate) const SHOT_MOST: f32 = 2.0;
+
 /// Delirium's shot force for a hit of `impulse` N s: [`SHOT_IMPULSE_REF`]'s share of its own,
-/// from a tenth to three times it.
+/// from a tenth to [`SHOT_MOST`] times it.
 pub(crate) fn shot_force(impulse: f32) -> f32 {
     let k = if impulse.is_finite() {
         impulse / SHOT_IMPULSE_REF
     } else {
         1.0
     };
-    delirium_bridge::agent::SHOT_FORCE * k.clamp(0.1, 3.0)
+    delirium_bridge::agent::SHOT_FORCE * k.clamp(0.1, SHOT_MOST)
 }
 
 /// The parts `t` of the way from `a` to `b` (each part's place and turn).
@@ -3006,7 +3013,10 @@ mod tests {
     }
 
     /// A 9mm's 25 N s gets under half of Delirium's own shot force, a 60 N s hit all of it, and
-    /// the force stays within a tenth and three times Delirium's whatever the impulse.
+    /// the force stays within a tenth and twice Delirium's whatever the impulse: the self-test's
+    /// 160 N s knockdown at most twice (at 2.67 times, Patrick's PC run on 538053e: the head at
+    /// 8.8 m/s 0.1 s on in every flat knockdown, the trench's foot at 10.3 and the slope's forearm
+    /// at 9.8), and still past the force its fall takes.
     #[test]
     fn the_shot_force_follows_the_hit() {
         use delirium_bridge::agent::SHOT_FORCE;
@@ -3014,7 +3024,12 @@ mod tests {
         assert!(nine < 0.5 * SHOT_FORCE && nine > 0.3 * SHOT_FORCE, "{nine}");
         assert_eq!(shot_force(SHOT_IMPULSE_REF), SHOT_FORCE);
         assert_eq!(shot_force(0.0), 0.1 * SHOT_FORCE);
-        assert_eq!(shot_force(1.0e6), 3.0 * SHOT_FORCE);
+        let knock = shot_force(160.0);
+        assert!(
+            knock <= 2.0 * SHOT_FORCE && knock > 1.5 * SHOT_FORCE,
+            "{knock}"
+        );
+        assert_eq!(shot_force(1.0e6), 2.0 * SHOT_FORCE);
         assert_eq!(shot_force(f32::NAN), SHOT_FORCE);
     }
 

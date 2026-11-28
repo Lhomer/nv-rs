@@ -7,6 +7,21 @@ machinery runs.
 
 ## Resume here
 
+### Claude, 2026-11-28 (Patrick's PC run on 538053e: 138 passed, 4 failed; 9 of 11 scenarios pass)
+
+**Status: see the commit.** The slope's let-go and the trench's drop are fixed on the PC. Left:
+Delirium's own speeds and one long frame, none of which the stand-in can show (CI's replay of
+8c17bf8 passes them: the head at most 6.3 m/s there), so each has a unit test of the decision:
+- The knockdown's shot asked Delirium for 2.67 times its own force (160 N s over
+  `SHOT_IMPULSE_REF`): the head at 8.8 m/s 0.1 s on in every flat knockdown, the trench's foot
+  10.3 m/s 0.2 s after its hit, the slope's forearm 9.8 m/s as it landed (at most 9). Now at most
+  `SHOT_MOST` (twice; `the_shot_force_follows_the_hit`), still well past the fall's force, and a
+  knockdown still up after 1.5 s is let fall all the same.
+- The trench's "16.8 units in a frame" (R UpperArm at 6.1 s) was over five 47 ms frames as it lay:
+  5 m/s. "No pose jumps" now allows a long frame what 9 m/s covers in it
+  (`physics_checks::jump_allowed`; the check's test has both cases).
+No replay of this run is added: its scenarios, hits and frames are 8c17bf8's.
+
 ### Claude, 2026-11-28 (Patrick's PC run on 8c17bf8: 135 passed, 7 failed; 9 of 11 scenarios pass)
 
 **Status: see the commit.** The run is a CI replay (`replays/pc-8c17bf8.txt`, nothing open; it

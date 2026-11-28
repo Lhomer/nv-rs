@@ -136,7 +136,7 @@ Each check is in `crate::physics_checks` and is the same in both layers.
 | the rise ends with no snap (no bone over 10 units a frame within a second of upright) | counts | counts |
 | the AI has it again (New Physics lets it go to its animation within 6 s of upright) | counts | counts |
 | the corpse is Delirium's (and the game's ragdoll held on its pose: lootable, draggable) | counts | counts (the hold not asked) |
-| no pose jumps (no bone over 15 units a frame) | counts | counts |
+| no pose jumps (no bone over 15 units a frame, nor in a long frame over what 9 m/s covers in it) | counts | counts |
 | no launch (no bone over 9 m/s, the pelvis never 25 units over standing, a wall under 20000 N, the floor under 25 body weights) | counts | counts |
 | no joint past its limit while down or dead (under 5 degrees, from 0.25 s lying) | counts | counts |
 | never under the ground (no node over 5 units under the ground under it, each body's own) | counts | counts |

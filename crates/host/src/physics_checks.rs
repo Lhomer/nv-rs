@@ -79,6 +79,12 @@ pub const SNAP_MOST: f32 = 10.0;
 /// No bone ever moves faster than this (m/s), nor more than [`JUMP_MOST`] in a frame.
 pub const SPEED_MOST: f32 = 9.0;
 pub const JUMP_MOST: f32 = 15.0;
+
+/// The most a bone may move in a frame `dt` s long (game units): [`JUMP_MOST`], or in a long
+/// frame what [`SPEED_MOST`] covers in it.
+pub fn jump_allowed(dt: f32) -> f32 {
+    JUMP_MOST.max(SPEED_MOST * UNITS * dt)
+}
 /// The pelvis never more than this over its standing height (game units): a launch.
 pub const OVER_STANDING: f32 = 25.0;
 /// A hit under this impulse (N s) is a light one (a 9mm's 25.9): it never downs the body (it
@@ -221,8 +227,11 @@ pub fn judge(
             .position(|f| f.drawn.is_empty() && f.t > 0.0)
             .map(|i| i + d)
     });
-    // Each frame's most moving body, its speed, and which it was.
-    let mut jump = (0.0f32, 0.0f32, "");
+    // Each frame's most moving body, its speed, and which it was. A jump is a move past
+    // [`JUMP_MOST`] faster than [`SPEED_MOST`] too: a long frame's moves are its time's (Patrick's
+    // trench on 538053e: a lying arm 16.8 units at 5 m/s over a 47 ms frame), its limit with it.
+    let mut jump = (0.0f32, 0.0f32, "", JUMP_MOST);
+    let mut worst = 0.0f32;
     let mut fastest = (0.0f32, 0.0f32, "");
     let names = &crate::new_physics::model().bodies;
     for w in frames.windows(2) {
@@ -237,8 +246,10 @@ pub fn judge(
             .enumerate()
             .fold((0, 0.0f32), |a, b| if b.1 > a.1 { b } else { a });
         let name = names.get(b).map_or("", |n| n.node.as_str());
-        if d > jump.0 {
-            jump = (d, w[1].t, name);
+        let allowed = jump_allowed(w[1].dt);
+        if d / allowed > worst {
+            worst = d / allowed;
+            jump = (d, w[1].t, name, allowed);
         }
         let v = d / UNITS / w[1].dt;
         if v > fastest.0 {
@@ -369,10 +380,10 @@ pub fn judge(
     }
     check(
         "no pose jumps",
-        jump.0 <= JUMP_MOST,
+        jump.0 <= jump.3,
         format!(
-            "a bone at most {:.1} u in a frame ({} at {:.1} s; at most {JUMP_MOST:.0})",
-            jump.0, jump.2, jump.1
+            "a bone at most {:.1} u in a frame ({} at {:.1} s; at most {:.0})",
+            jump.0, jump.2, jump.1, jump.3
         ),
         Where::Both,
     );
@@ -744,6 +755,19 @@ mod tests {
         let checks = judge(&frames_of(&jumped, "delirium hit"), &expect, 1, None);
         let find = |n: &str| checks.iter().find(|c| c.name == n).unwrap().pass;
         assert!(!find("no pose jumps") && !find("no launch") && !find("never the game's ragdoll"));
+        // A long frame (Patrick's trench on 538053e: five 47 ms frames) moves a lying arm 16.8
+        // units at 5 m/s: no jump; the same 16.8 units in a 60th of a second is one.
+        let mut slow = frames_of(&vec![pose.clone(); 60], "delirium down");
+        let mut moved = slow.last().unwrap().clone();
+        moved.t += 0.047;
+        moved.dt = 0.047;
+        moved.drawn = standing_pose([16.8, 0.0, 0.0]);
+        slow.push(moved.clone());
+        let slow_checks = judge(&slow, &expect, 0, None);
+        let jumps = |c: &[Check]| c.iter().find(|c| c.name == "no pose jumps").unwrap().pass;
+        assert!(jumps(&slow_checks), "{slow_checks:?}");
+        slow.last_mut().unwrap().dt = 1.0 / 60.0;
+        assert!(!jumps(&judge(&slow, &expect, 0, None)));
         let (lines, all) = lines("light-standing", &checks, false);
         assert!(
             !all && lines
