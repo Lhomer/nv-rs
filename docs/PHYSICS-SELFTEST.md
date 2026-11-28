@@ -34,6 +34,9 @@ console's `kill`, the target's essential flag cleared first).
 | `past-threshold` | a heavy hit | rises |
 | `light-standing-slope`, `past-threshold-slope` | the same on a slope of 1:8 to 1:2 found within 20 m of the room (SKIP when there is none) | stays / rises |
 | `trench` | on uneven ground as a trench's dirt (bumps of 12 to 60 units within 1.4 m, found within 30 m of the room; SKIP when there is none): a 9mm standing, 4 s later a heavy hit, then three 9mm hits while it is down (forearm, chest, calf) | the 9mm doesn't down it; it rises |
+| `rise-head-hit` | a heavy hit, then a .44 (57.4 N s) on the head a second into its rise | rises at its own pace (never stood up in a moment) |
+| `rise-knockdown` | a heavy hit, then an Anti-Materiel Rifle round (355.7 N s) on the head a second into its rise | down again, then rises |
+| `headshot-knockdown` | an Anti-Materiel Rifle round on the head standing | down (never thrown through the air), then rises |
 
 ### Unattended: `Launcher.exe --update-and-physics-test`
 
@@ -137,6 +140,7 @@ Each check is in `crate::physics_checks` and is the same in both layers.
 | the AI has it again (New Physics lets it go to its animation within 6 s of upright) | counts | counts |
 | the corpse is Delirium's (and the game's ragdoll held on its pose: lootable, draggable) | counts | counts (the hold not asked) |
 | no pose jumps (no bone over 15 units a frame, nor in a long frame over what 9 m/s covers in it) | counts | counts |
+| the pelvis never jumps up (never faster than 2.5 m/s up over a tenth of a second) | counts | counts |
 | no launch (no bone over 9 m/s, the pelvis never 25 units over standing, a wall under 20000 N, the floor under 25 body weights) | counts | counts |
 | no joint past its limit while down or dead (under 5 degrees, from 0.25 s lying) | counts | counts |
 | never under the ground (no node over 5 units under the ground under it, each body's own) | counts | counts |

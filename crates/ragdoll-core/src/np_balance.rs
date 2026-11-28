@@ -33,6 +33,10 @@ pub const STEP_MOST: f32 = 0.65;
 /// A catching step is at least this long (m): the clip's chose the shorter foot, moving the same
 /// one 2 to 9 units three times, never covering the capture point (the tester's 08:13 clip).
 pub const STEP_LEAST: f32 = 0.15;
+/// The feet never further apart than this once a catching step lands (m, flat: a wide side
+/// stance), nor closer across than [`FOOT_GAP`] (each keeps its side of the other).
+pub const STANCE_MOST: f32 = 0.7;
+pub const FOOT_GAP: f32 = 0.12;
 /// Out of its [`MAX_STEPS`] it falls only with the capture point this far outside the feet or
 /// more (m): within it another step catches it (it fell "steps" at 0.04 m out: Patrick's 10:08
 /// clip).
@@ -739,6 +743,7 @@ impl Balance {
             (self.capture, unit(sub(self.capture, mid))?)
         };
         let mut best: Option<(f32, f32, Step)> = None;
+        let mut candidates: Vec<(f32, f32, bool, Step)> = Vec::new();
         for side in 0..2 {
             let b = self.feet[side];
             let foot = flat(states[b].x);
@@ -755,6 +760,12 @@ impl Balance {
                 d = scale(unit(d).unwrap_or(dir), STEP_LEAST);
                 to = add(foot, d);
             }
+            // Never further from the other foot than a wide stance, never across it.
+            let other = flat(states[self.feet[1 - side]].x);
+            let own_side = unit(sub(foot, other));
+            let (kept, blocked) = kept_apart(to, other, own_side);
+            to = kept;
+            d = sub(to, foot);
             // The support once it lands: the other foot's sole and this one's moved to `to`.
             let mut pts = Self::sole(model, &states[self.feet[1 - side]], self.feet[1 - side]);
             pts.extend(
@@ -766,11 +777,14 @@ impl Balance {
             // Not covering it: the step reaches further along its way, as far as it may, until
             // its landing does.
             let mut reach = length(d);
-            while covers > MARGIN && reach < STEP_MOST - 1e-3 {
+            let mut blocked = blocked;
+            while covers > MARGIN && reach < STEP_MOST - 1e-3 && !blocked {
                 let longer = (reach + 0.05).min(STEP_MOST);
                 let more = scale(unit(d).unwrap_or(dir), longer - reach);
-                d = add(d, more);
-                to = add(to, more);
+                let (kept, now) = kept_apart(add(to, more), other, own_side);
+                blocked = now;
+                d = sub(kept, foot);
+                to = kept;
                 reach = longer;
                 let mut pts = Self::sole(model, &states[self.feet[1 - side]], self.feet[1 - side]);
                 pts.extend(
@@ -796,11 +810,21 @@ impl Balance {
                 reach: length(d),
                 covers,
             };
+            candidates.push((covers, length(d), blocked, st));
+        }
+        // The one that covers it best (the shorter of two alike); but a foot held back by the
+        // stance (it would splay the legs: Patrick's 12:56 clip, the right foot out three times)
+        // gives way to the other foot's step in under the body, after which it can step out again.
+        for (covers, l, blocked, st) in candidates.iter().cloned() {
+            let held = blocked && candidates.iter().any(|c| !c.2);
+            if held {
+                continue;
+            }
             let better = best.as_ref().map_or(true, |(bc, bl, _)| {
-                covers < bc - 0.01 || (covers <= bc + 0.01 && length(d) < *bl)
+                covers < bc - 0.01 || (covers <= bc + 0.01 && l < *bl)
             });
             if better {
-                best = Some((covers, length(d), st));
+                best = Some((covers, l, st));
             }
         }
         let _ = cross;
@@ -853,6 +877,26 @@ impl Balance {
 }
 
 /// The lowest point of body `b` (m).
+/// `to` (flat, m) kept within [`STANCE_MOST`] of the `other` foot and at least [`FOOT_GAP`] on
+/// its own side of it (`own_side`: from the other foot to this one, flat, unit); and whether the
+/// stance held it back.
+fn kept_apart(to: V3, other: V3, own_side: Option<V3>) -> (V3, bool) {
+    let Some(side) = own_side else {
+        return (to, false);
+    };
+    let mut rel = sub([to[0], to[1], 0.0], [other[0], other[1], 0.0]);
+    let along = dot(rel, side);
+    if along < FOOT_GAP {
+        rel = add(rel, scale(side, FOOT_GAP - along));
+    }
+    let l = length(rel);
+    let blocked = l > STANCE_MOST;
+    if blocked {
+        rel = scale(rel, STANCE_MOST / l);
+    }
+    ([other[0] + rel[0], other[1] + rel[1], to[2]], blocked)
+}
+
 fn lowest_of(model: &Model, states: &[State], b: usize) -> f32 {
     let def = &model.bodies[b];
     def.ends
@@ -978,6 +1022,36 @@ mod tests {
         b.update(&m, &s_moving, &s, moving, floor, 1.0 / 60.0);
         assert!(b.moving);
         assert_eq!(b.steps, 0, "the steps were kept while moving");
+    }
+
+    /// A body going over toward one side (the capture point 0.36 m outside its feet that way
+    /// each time it lands, Patrick's 12:56 clip: three catching steps of the right foot, each
+    /// further out, the leg slid out and bent wildly at the hip): its steps never set the feet
+    /// more than [`STANCE_MOST`] apart, nor one foot across the other.
+    #[test]
+    fn catching_steps_one_way_never_splay_the_legs() {
+        let (m, mut s, floor) = standing();
+        let mut b = Balance::new(&m);
+        let flat = |a: V3| [a[0], a[1], 0.0];
+        let (l, r) = (b.feet[0], b.feet[1]);
+        let out = unit(sub(flat(s[r].x), flat(s[l].x))).unwrap();
+        for k in 0..4 {
+            let mid = scale(add(flat(s[l].x), flat(s[r].x)), 0.5);
+            let half = length(sub(flat(s[r].x), flat(s[l].x))) / 2.0;
+            b.capture = add(mid, scale(out, half + 0.36));
+            let st = b.plan(&m, &s, &s, floor).expect("a catching step");
+            let foot = b.feet[st.side];
+            s[foot].x[0] = st.to[0];
+            s[foot].x[1] = st.to[1];
+            let apart = sub(flat(s[r].x), flat(s[l].x));
+            assert!(
+                length(apart) <= STANCE_MOST + 1e-3,
+                "step {k} (the {} foot): the feet {:.2} m apart",
+                if st.side == 0 { "left" } else { "right" },
+                length(apart)
+            );
+            assert!(dot(apart, out) > 0.0, "step {k}: a foot across the other");
+        }
     }
 
     /// A new hit's catching steps count from none.

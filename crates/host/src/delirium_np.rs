@@ -1666,15 +1666,29 @@ pub(crate) fn corpse_from_new_physics(
 /// Staggering, a hit past the knockdown threshold (stacked): Delirium's own reaction from here,
 /// its muscles off New Physics' standing balance.
 fn toppled(id: u32, d: &mut Dl, pain: f32, topple: f32) -> Result<(), String> {
-    if !matches!(d.own, Own::Stagger { .. }) || d.killed {
+    if !topples(d.own) || d.killed {
         return Ok(());
     }
+    let was = match d.own {
+        Own::Rise => "rising",
+        Own::Up { .. } => "held standing",
+        _ => "staggering",
+    };
     d.own = Own::Hit;
+    d.falling = true;
     crate::new_physics::note_event(format!(
-        "{id:08X}: [np delirium] staggering, the hits past the knockdown threshold ({pain:.2} of \
+        "{id:08X}: [np delirium] {was}, the hits past the knockdown threshold ({pain:.2} of \
          {topple:.2} m/s stacked): Delirium's own reaction from here, a fall allowed"
     ));
     d.drive(Own::Hit)
+}
+
+/// Whether a hit past the knockdown threshold gives the body back to Delirium's own reaction (its
+/// fall) from what has it: staggering, rising or held standing (New Physics' bodies drawn). Taken
+/// by New Physics' rise as it was, the AMR's 4.4 m/s on the head kicked its bodies, the ones
+/// drawn, and stood it half way up in a moment (Patrick's 12:56 clip: "snaps into standing").
+pub(crate) fn topples(own: Own) -> bool {
+    matches!(own, Own::Stagger { .. } | Own::Rise | Own::Up { .. })
 }
 
 pub(crate) fn frame_for(
@@ -3112,6 +3126,24 @@ mod tests {
         assert!((ragdoll_core::flinch::length(fast) - RETAKE_MOST).abs() < 1e-4);
         assert!(fast[0] > 0.0 && fast[2] > fast[0]);
         assert_eq!(capped([f32::NAN, 0.0, 0.0], RETAKE_MOST), [0.0; 3]);
+    }
+
+    /// A hit past the knockdown threshold while rising or held standing is Delirium's to fall
+    /// from, as one while staggering is (Patrick's 12:56 clip: taken by New Physics' rise, the
+    /// AMR's 4.4 m/s on the head stood the body half way up in a moment); down, hit or dead,
+    /// Delirium's own body has it already.
+    #[test]
+    fn a_knockdown_mid_rise_is_delirium_s_fall() {
+        assert!(topples(Own::Rise));
+        assert!(topples(Own::Up {
+            since: 0.5,
+            still: 0.0
+        }));
+        assert!(topples(Own::Stagger {
+            since: 0.5,
+            still: 0.0
+        }));
+        assert!(!topples(Own::Down) && !topples(Own::Hit));
     }
 
     /// A 9mm's 25 N s gets under half of Delirium's own shot force, a 60 N s hit all of it, and

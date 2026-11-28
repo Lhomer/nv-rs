@@ -282,6 +282,39 @@ pub fn synthetic() -> Vec<Scenario> {
             vec![(60, "Bip01 Spine2", 160.0, back)],
             Some(360),
         ),
+        // Patrick's 12:56 clip, acted by the self-test's plans of their names (the hit as it
+        // rises once it is rising): a .44 on the head mid-rise, an Anti-Materiel Rifle round on
+        // the head mid-rise, and one on the head standing.
+        s(
+            "rise-head-hit",
+            "rises",
+            16.0,
+            [0.0; 2],
+            vec![
+                (60, "Bip01 Spine2", 160.0, back),
+                (600, "Bip01 Head", 57.4, back),
+            ],
+            None,
+        ),
+        s(
+            "rise-knockdown",
+            "rises",
+            22.0,
+            [0.0; 2],
+            vec![
+                (60, "Bip01 Spine2", 160.0, back),
+                (600, "Bip01 Head", 355.7, back),
+            ],
+            None,
+        ),
+        s(
+            "headshot-knockdown",
+            "rises",
+            14.0,
+            [0.0; 2],
+            vec![(60, "Bip01 Head", 355.7, back)],
+            None,
+        ),
     ]
 }
 

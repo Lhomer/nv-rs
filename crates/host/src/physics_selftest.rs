@@ -73,6 +73,10 @@ pub struct Plan {
 
 const NINE: f32 = 25.9;
 const HEAVY: f32 = 160.0;
+/// A .44 Magnum's and an Anti-Materiel Rifle's impulse as the game gave them (N s, Patrick's
+/// 12:56 log).
+const MAGNUM: f32 = 57.4;
+const AMR: f32 = 355.7;
 
 /// Patrick's list (17:47): a light body shot standing, a head shot, a body shot while staggering,
 /// hits downed face down and face up, a hit mid-rise, a killing shot mid-rise, a hit past the
@@ -192,6 +196,40 @@ pub const PLANS: &[Plan] = &[
             Act::Wait(0.25),
             Act::Hit("Bip01 L Calf", NINE, From::Back),
         ],
+        expect: "rises",
+        watch: 14.0,
+    },
+    // Patrick's 12:56 clip: a .44 on the head as it rises on its hands (the rise snapped to
+    // standing), an Anti-Materiel Rifle round on the head as it rises (again), and one on the
+    // head of a body standing (thrown back through the air).
+    Plan {
+        name: "rise-head-hit",
+        place: Place::Flat,
+        acts: &[
+            Act::Hit("Bip01 Spine2", HEAVY, From::Front),
+            Act::UntilRising(12.0),
+            Act::Wait(1.0),
+            Act::Hit("Bip01 Head", MAGNUM, From::Front),
+        ],
+        expect: "rises",
+        watch: 14.0,
+    },
+    Plan {
+        name: "rise-knockdown",
+        place: Place::Flat,
+        acts: &[
+            Act::Hit("Bip01 Spine2", HEAVY, From::Front),
+            Act::UntilRising(12.0),
+            Act::Wait(1.0),
+            Act::Hit("Bip01 Head", AMR, From::Front),
+        ],
+        expect: "rises",
+        watch: 18.0,
+    },
+    Plan {
+        name: "headshot-knockdown",
+        place: Place::Flat,
+        acts: &[Act::Hit("Bip01 Head", AMR, From::Front)],
         expect: "rises",
         watch: 14.0,
     },
@@ -1104,6 +1142,9 @@ pub(super) mod tests {
             "kill-mid-rise",
             "past-threshold",
             "trench",
+            "rise-head-hit",
+            "rise-knockdown",
+            "headshot-knockdown",
         ] {
             assert!(names.contains(&n), "{n}");
         }

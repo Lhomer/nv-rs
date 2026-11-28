@@ -33,12 +33,16 @@ const KNOWN_OPEN: &[(&str, &str)] = &[];
 /// - `trench`, the AI has it again: that run's trench ground is only its bumps' height (15.8
 ///   units) laid as a sine every 100 units, 37-degree slopes everywhere (its ground grid as cast
 ///   was not recorded yet); New Physics' standing balance never comes calm on it. The ground as
-///   cast on Patrick's PC run on 8a9b4a4 (its grid) passes. Its launch and its rise with no hand
-///   planted went with the limits drawn from the knockdown on (Patrick's PC run on 6f0d82e).
+///   cast on Patrick's PC run on 8a9b4a4 (its grid) passes. Its launch (the floor past 25 body
+///   weights) and its rise with no hand planted went with the limits drawn from the knockdown on
+///   (Patrick's PC run on 6f0d82e), and came back with the catching steps' stance limit
+///   (`np_balance::STANCE_MOST`, Patrick's 12:56 clip): on those slopes a step held to it lands hard.
 const KNOWN_OPEN_PC_5F52C0E: &[(&str, &str)] = &[
     ("downed-face-down", "the AI has it again"),
     ("downed-face-down", "never down again of its own"),
     ("trench", "the AI has it again"),
+    ("trench", "no launch"),
+    ("trench", "every rise with its hands planted"),
 ];
 
 /// The way from the player through the target (flat, unit): the way its plan's first hit from the

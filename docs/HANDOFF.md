@@ -7,6 +7,31 @@ machinery runs.
 
 ## Resume here
 
+### Claude, 2026-11-28 (Patrick's 12:56 clip on bcf87f7: get-ups snapping to standing, a headshot launch, a splayed leg)
+
+**Status: see the commit.** Three causes found in the log and the code; the stand-in cannot show
+Delirium's muscles, so each is a unit test of the decision, and the self-test has the clip's three
+moments as scenarios (`rise-head-hit`, `rise-knockdown`, `headshot-knockdown`) with a new check,
+"the pelvis never jumps up" (2.5 m/s over 0.1 s; the stand-in's rises reach 1.7, a fall's bounce
+off the 5f52c0e replay's made-up 37-degree bumps 2.0):
+- A hit past the knockdown threshold while rising or held standing went into New Physics' bodies,
+  the ones drawn (only a staggering body fell on one): the AMR's 4.4 m/s on the head stood the
+  rise up in a moment. Now Delirium's own fall, as for a stagger (`topples`).
+- Delirium's SDK takes a shot on the head for a death of its own (`HEADSHOT_KILLS`, on by
+  default): its muscles off mid-shot threw the test NPC (who cannot die) back through the air,
+  where the same round on the chest knocked it down. Off (`delirium_bridge::agent::HEADSHOT_KILLS`):
+  FNV says when an actor dies.
+- New Physics' catching steps took the same foot out again and again (the right foot three times,
+  each further out: the leg slid out and bent at the hip). The feet now never land more than
+  `STANCE_MOST` (0.7 m) apart nor across each other; a foot held back by that gives way to the
+  other's step in under the body (`catching_steps_one_way_never_splay_the_legs`: 1.09 m apart on
+  the second step before). On the 5f52c0e replay's made-up trench ground (37-degree slopes
+  everywhere) that brings back its launch (the floor at 38 body weights) and a rise with no hand
+  planted, back on its known-open list; the recorded trenches (8a9b4a4, fcb591c, 8c17bf8) pass.
+Not changed: the .44's light hit on the head mid-rise (0.71 m/s, under the threshold) still goes
+to New Physics' rise; whether it still snaps to standing, the new check on the PC run says. The
+corpse rising: the test room's NPC cannot die (Patrick's addendum).
+
 ### Claude, 2026-11-28 (Patrick's PC run on 6f0d82e: 139 passed, 3 failed; 9 of 11 scenarios pass)
 
 **Status: see the commit.** Left: the slope's head at 10.9 m/s (0.8 s, downed at 0.7) and the

@@ -67,6 +67,9 @@ fn unlocked() -> Result<(), String> {
     }
 }
 
+/// Whether Delirium takes a shot on the head for a death of its own (never: FNV's health says).
+pub const HEADSHOT_KILLS: bool = false;
+
 /// A Delirium collision world: the triangles of what is around one actor ([`crate::world`]).
 pub struct World(*mut sdk::NmWorld);
 
@@ -76,6 +79,11 @@ unsafe impl Send for World {}
 impl World {
     pub fn new() -> Result<World, String> {
         unlocked()?;
+        // FNV says when an actor dies (the host's `kill`), never Delirium: its SDK takes a shot on
+        // the head for a death of its own, its muscles off mid-air (Patrick's 12:56 clip: the
+        // AMR on the head of a test NPC that cannot die threw it back through the air, where the
+        // same round on its chest knocked it down).
+        sdk::nm_set_headshot_kills(HEADSHOT_KILLS as i32);
         Ok(World(sdk::nm_world_create()))
     }
 

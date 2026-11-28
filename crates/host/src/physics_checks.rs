@@ -79,6 +79,11 @@ pub const SNAP_MOST: f32 = 10.0;
 /// No bone ever moves faster than this (m/s), nor more than [`JUMP_MOST`] in a frame.
 pub const SPEED_MOST: f32 = 9.0;
 pub const JUMP_MOST: f32 = 15.0;
+/// The pelvis never goes up faster than this (m/s) over [`UP_WINDOW`] (s): New Physics' own rise
+/// at most about 1.7 m/s (the stand-in's), a body bounced off a 37-degree bump in its fall 2.0, a
+/// body stood up from a crouch in a fifth of a second near 3.
+pub const UP_MOST: f32 = 2.5;
+pub const UP_WINDOW: f32 = 0.1;
 
 /// The most a bone may move in a frame `dt` s long (game units): [`JUMP_MOST`], or in a long
 /// frame what [`SPEED_MOST`] covers in it.
@@ -401,6 +406,37 @@ pub fn judge(
              {over:.0} u over standing (at most {OVER_STANDING:.0}), a wall at most {wall:.0} N \
              (at most {WALL_MOST:.0}), the floor at most {floor_load:.1} body weights (at most {FLOOR_MOST:.0})",
             fastest.0, fastest.2, fastest.1
+        ),
+        Where::Both,
+    );
+    // The pelvis's fastest way up over a tenth of a second: a rise its own pace, never stood up in
+    // a moment (Patrick's 12:56 clip: a head hit mid-rise, "snaps instantly into a standing idle
+    // pose"), never thrown up.
+    let heights: Vec<(f32, f32)> = frames
+        .iter()
+        .filter_map(|f| stance(&f.drawn, f.floor).map(|(h, _)| (f.t, h)))
+        .collect();
+    let mut up_most = (0.0f32, 0.0f32);
+    let mut j = 0;
+    for i in 0..heights.len() {
+        j = j.max(i);
+        while j < heights.len() && heights[j].0 - heights[i].0 < UP_WINDOW {
+            j += 1;
+        }
+        let Some(&(t1, h1)) = heights.get(j) else {
+            break;
+        };
+        let v = (h1 - heights[i].1) / UNITS / (t1 - heights[i].0);
+        if v > up_most.0 {
+            up_most = (v, heights[i].0);
+        }
+    }
+    check(
+        "the pelvis never jumps up",
+        up_most.0 <= UP_MOST,
+        format!(
+            "the pelvis up at most {:.2} m/s over {UP_WINDOW:.1} s (at {:.1} s; at most {UP_MOST:.1})",
+            up_most.0, up_most.1
         ),
         Where::Both,
     );
