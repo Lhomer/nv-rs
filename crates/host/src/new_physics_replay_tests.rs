@@ -30,17 +30,15 @@ const KNOWN_OPEN: &[(&str, &str)] = &[];
 ///   with a hand planted 25 units out carrying 350 to 500 N, never brings its feet under it, and
 ///   is given up and tried again. The planted-hands rise's step from sitting to crouching, not the
 ///   integration's; Patrick's PC run on 8a9b4a4's face down rise stands (its replay passes).
-/// - `trench`, the AI has it again, the floor past 25 body weights and a rise with no hand
-///   planted: that run's trench ground is only its bumps' height (15.8 units) laid as a sine every
-///   100 units, 37-degree slopes everywhere (its ground grid as cast was not recorded yet); New
-///   Physics' standing balance never comes calm on it, and rising, a hand put down meets no
-///   ground near it. The ground as cast on Patrick's PC run on 8a9b4a4 (its grid) passes.
+/// - `trench`, the AI has it again: that run's trench ground is only its bumps' height (15.8
+///   units) laid as a sine every 100 units, 37-degree slopes everywhere (its ground grid as cast
+///   was not recorded yet); New Physics' standing balance never comes calm on it. The ground as
+///   cast on Patrick's PC run on 8a9b4a4 (its grid) passes. Its launch and its rise with no hand
+///   planted went with the limits drawn from the knockdown on (Patrick's PC run on 6f0d82e).
 const KNOWN_OPEN_PC_5F52C0E: &[(&str, &str)] = &[
     ("downed-face-down", "the AI has it again"),
     ("downed-face-down", "never down again of its own"),
     ("trench", "the AI has it again"),
-    ("trench", "no launch"),
-    ("trench", "every rise with its hands planted"),
 ];
 
 /// The way from the player through the target (flat, unit): the way its plan's first hit from the

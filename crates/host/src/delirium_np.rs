@@ -425,6 +425,9 @@ pub(crate) struct Dl {
     pub dying: Option<u32>,
     /// Knocked down (a hit past the knockdown threshold): seconds since, until it is down.
     pub knocked_for: Option<f32>,
+    /// Falling from a knockdown (until New Physics' rise has it): its pose drawn inside the
+    /// skeleton's limits from the knockdown on, never first as it lands ([`draws_in_limits`]).
+    pub falling: bool,
     /// What has its frame: Delirium's own reactions, or its muscles on New Physics' get-up.
     pub own: Own,
     /// The ground under and around it as the game's collision has it (a height field cast at
@@ -866,6 +869,7 @@ impl Dl {
             killed: false,
             dying: None,
             knocked_for: None,
+            falling: false,
             own: Own::Hit,
             ground: None,
             glitch: 0,
@@ -1287,6 +1291,29 @@ pub(crate) fn between(a: &[Transform], b: &[Transform], t: f32) -> Vec<Transform
 /// New Physics' bodies at `bodies` (each body's node's world, game units) brought inside the
 /// skeleton's limits (its data's, as New Physics brings a downed body's), and how far out the
 /// farthest joint was before (radians). Under [`LIMIT_HOLD`] the bodies as they are.
+/// Whether the pose drawn is brought inside the skeleton's limits: down, dead, or falling from a
+/// knockdown. From the knockdown on, the limits come in as the fall takes the joints out of them
+/// (the pose drawn never moves faster than Delirium's own); brought in first as it landed, their
+/// ramp ([`LIMIT_RAMP`], up to 7 radians a second each joint) went on top of the fall's own speed:
+/// every bone over 9 m/s in Patrick's PC runs came as it was downed (the slope's forearm at 10.2
+/// and 9.8, its head at 10.9 on 6f0d82e).
+pub(crate) fn draws_in_limits(own: Own, dead: bool, falling: bool) -> bool {
+    dead || own == Own::Down || own == Own::Hit && falling
+}
+
+/// One frame `dt` s long of the limits on the pose drawn: their passes grown [`LIMIT_RAMP`] a
+/// second from `limit_in` (at most [`LIMIT_PASSES`]); the pose inside them, the passes now, and
+/// how far out its farthest joint was and which (`into_limits`).
+pub(crate) fn limits_step(
+    drawn: &[(M3, V3)],
+    limit_in: f32,
+    dt: f32,
+) -> (Vec<(M3, V3)>, f32, f32, &'static str) {
+    let limit_in = (limit_in + LIMIT_RAMP * dt).min(LIMIT_PASSES as f32);
+    let (inside, out, worst) = into_limits(drawn, limit_in as usize);
+    (inside, limit_in, out, worst)
+}
+
 pub(crate) fn into_limits(
     bodies: &[(M3, V3)],
     passes: usize,
@@ -1835,6 +1862,7 @@ pub(crate) fn frame_for(
     if shots > 0 && d.own == Own::Hit && !d.killed {
         if knocked {
             d.knocked_for.get_or_insert(0.0);
+            d.falling = true;
             note_event(format!(
                 "{id:08X}: [np delirium] a hit past the knockdown threshold ({:.2} of {topple:.2} \
                  m/s stacked, {:.0} of {:.0} health to Delirium's shot, the actor's {:.0}%): \
@@ -1985,11 +2013,12 @@ pub(crate) fn frame_for(
     if let (true, Some(t)) = (follows, target.as_ref()) {
         drawn = t.clone();
         d.limit_in = 0.0;
+        d.falling = false;
         d.np_for += dt;
         d.ease = None;
-    } else if d.own == Own::Down || d.corpse.is_some() {
-        d.limit_in = (d.limit_in + LIMIT_RAMP * dt).min(LIMIT_PASSES as f32);
-        let (inside, out, worst) = into_limits(&drawn, d.limit_in as usize);
+    } else if draws_in_limits(d.own, d.corpse.is_some(), d.falling) {
+        let (inside, limit_in, out, worst) = limits_step(&drawn, d.limit_in, dt);
+        d.limit_in = limit_in;
         if out > d.limited {
             d.worst = worst;
         }
@@ -2872,6 +2901,79 @@ mod tests {
             .into_iter()
             .fold(0.0f32, f32::max);
         assert!(after < 0.1, "still {after} rad out after");
+    }
+
+    /// A knee bending out of the skeleton's limits as the body falls (200 degrees a second, the
+    /// foot about 1.5 m/s), downed a third of a second on: drawn inside the limits from the knockdown on, no bone
+    /// is drawn faster than the fall's own; the limits first brought in as it lands (as before,
+    /// only while down) put their ramp on top of it, the foot well past the fall's speed
+    /// (Patrick's PC run on 6f0d82e: the slope's head at 10.9 m/s as it was downed).
+    #[test]
+    fn the_limits_on_a_falling_body_never_add_to_its_speed() {
+        let m = crate::new_physics::model();
+        let bind = bodies_posed(ID, [-72152.0, 8282.0, 223.0]);
+        let (calf, foot) = (
+            m.body("Bip01 L Calf").unwrap(),
+            m.body("Bip01 L Foot").unwrap(),
+        );
+        let knee = bind[calf].1;
+        let dt = 1.0 / 120.0;
+        let pose = |deg: f32| {
+            let (c, s2) = (deg.to_radians().cos(), deg.to_radians().sin());
+            let turn: M3 = [1.0, 0.0, 0.0, 0.0, c, -s2, 0.0, s2, c];
+            let mut p = bind.clone();
+            for b in [calf, foot] {
+                let off = ragdoll_core::flinch::sub(bind[b].1, knee);
+                p[b].0 = ragdoll_core::flinch::mul(&turn, &bind[b].0);
+                p[b].1 = ragdoll_core::flinch::add(knee, ragdoll_core::flinch::apply_m(&turn, off));
+            }
+            p
+        };
+        let raw: Vec<_> = (0..60).map(|i| pose(200.0 * i as f32 * dt)).collect();
+        let fastest = |drawn: &[Vec<(M3, V3)>]| {
+            drawn
+                .windows(2)
+                .flat_map(|w| {
+                    w[0].iter().zip(&w[1]).map(|(a, b)| {
+                        ragdoll_core::flinch::length(ragdoll_core::flinch::sub(a.1, b.1))
+                    })
+                })
+                .fold(0.0f32, f32::max)
+                / UNITS
+                / dt
+        };
+        let drawn_from = |from: usize| {
+            let mut limit_in = 0.0;
+            raw.iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    if i < from {
+                        return p.clone();
+                    }
+                    let (inside, now, _, _) = limits_step(p, limit_in, dt);
+                    limit_in = now;
+                    inside
+                })
+                .collect::<Vec<_>>()
+        };
+        let own = fastest(&raw);
+        let knocked = fastest(&drawn_from(0));
+        let landed = fastest(&drawn_from(40));
+        eprintln!("RESULT limits on a fall: its own {own:.2} m/s, from the knockdown {knocked:.2}, as it landed {landed:.2}");
+        assert!(
+            knocked <= own * 1.1 + 0.1,
+            "{knocked:.2} m/s drawn, {own:.2} its own"
+        );
+        assert!(
+            landed > own + 1.0,
+            "{landed:.2} m/s drawn as it landed, {own:.2} its own"
+        );
+        assert!(draws_in_limits(Own::Hit, false, true));
+        assert!(!draws_in_limits(Own::Hit, false, false));
+        assert!(
+            draws_in_limits(Own::Down, false, false) && draws_in_limits(Own::Rise, true, false)
+        );
+        assert!(!draws_in_limits(Own::Rise, false, true));
     }
 
     /// The ground cast as one height field: each point cast from 100 units over the body first (a

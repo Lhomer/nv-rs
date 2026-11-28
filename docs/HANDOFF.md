@@ -7,6 +7,22 @@ machinery runs.
 
 ## Resume here
 
+### Claude, 2026-11-28 (Patrick's PC run on 6f0d82e: 139 passed, 3 failed; 9 of 11 scenarios pass)
+
+**Status: see the commit.** Left: the slope's head at 10.9 m/s (0.8 s, downed at 0.7) and the
+trench's foot at 9.1 (4.2 s, 0.16 s after its knockdown). Every bone over 9 m/s in these runs came
+as the body was downed (the slope's forearm at 10.2 and 9.8, its head at 10.9): the pose drawn was
+brought inside the skeleton's limits only from then on, their ramp (`LIMIT_RAMP`, up to 7 radians
+a second each joint) going on top of the fall's own speed. Now drawn inside them from the
+knockdown on (`draws_in_limits`, the `falling` flag; until New Physics' rise has it): the limits
+come in as the fall takes the joints out. `the_limits_on_a_falling_body_never_add_to_its_speed`: a
+knee bending out at 1.45 m/s is drawn at 13.4 m/s with the limits first brought in as it lands,
+1.45 from the knockdown on. The trench's foot came before its downing: the shot force's cap (on
+538053e) took it from 10.3 to 9.1; whether the limits in the fall bring it under 9 the PC run says.
+With it the 5f52c0e replay's trench launch and its rise with no hand planted pass (off its
+known-open list). Seen on the way: a joint bent far past its limit (about 120 degrees) can flip the side
+`into_limits` brings it to, a jump; only bends under that are in the test.
+
 ### Claude, 2026-11-28 (Patrick's PC run on 538053e: 138 passed, 4 failed; 9 of 11 scenarios pass)
 
 **Status: see the commit.** The slope's let-go and the trench's drop are fixed on the PC. Left:
