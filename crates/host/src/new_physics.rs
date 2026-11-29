@@ -190,6 +190,13 @@ struct NpActor {
     /// Calm again with only its legs off the animation (a body standing on a slope or a step):
     /// how far into the legs' blend into the animation it is (s; 0: none), then it is let go.
     release: f32,
+    /// The blend's length (s): [`RELEASE_FOR`], or [`BLOCKED_RELEASE_FOR`] for a body the actor
+    /// cannot reach.
+    release_for: f32,
+    /// Standing, its last move to the body stopped short by what is beside it, and for how long
+    /// (s) its moves have been.
+    blocked: bool,
+    blocked_for: f32,
     /// Each body's walls found beside it (world, metres; where the cast met it, game units; its
     /// top, metres, infinite: none; how far behind the face its top reaches and along the face
     /// each way from the hit, metres, [`top_extent`]): kept while the body stays within
@@ -828,6 +835,9 @@ pub fn claim(e: &mut Engine, actor: u32) -> bool {
             unasked: 0.0,
             dl: Default::default(),
             release: 0.0,
+            release_for: RELEASE_FOR,
+            blocked: false,
+            blocked_for: 0.0,
             walls: Vec::new(),
             step_edges: Vec::new(),
             boxes: Vec::new(),
@@ -1623,7 +1633,7 @@ pub fn apply(e: &mut Engine) {
         );
         // Its legs blending into the animation before it is let go (`RELEASE_FOR`).
         let drawn = if a.release > 0.0 {
-            blend_into(&drawn, &anim, (a.release / RELEASE_FOR).min(1.0))
+            blend_into(&drawn, &anim, (a.release / a.release_for).min(1.0))
         } else {
             drawn
         };
@@ -1811,13 +1821,38 @@ pub fn apply(e: &mut Engine) {
                 }
             },
         );
-        let (release, go) = let_go_step(calm, settled, off, legs, a.release, dt);
+        if a.blocked && calm {
+            a.blocked_for += dt;
+        } else {
+            a.blocked_for = 0.0;
+        }
+        // Calm, the actor kept off the body by what is beside it a while: the body blends back
+        // onto its animation (where the actor is) and is let go. Held on its balance waiting for
+        // an actor that could not come, Patrick's 12:13 clip stood off its animation for good, the
+        // AI never had it again.
+        let blocked = calm && a.blocked_for >= BLOCKED_LET_GO && legs.max(off) <= BLOCKED_OFF_MOST;
+        let (release, go) = if blocked {
+            a.release_for = BLOCKED_RELEASE_FOR;
+            let r = a.release + dt;
+            (r, r >= BLOCKED_RELEASE_FOR)
+        } else {
+            if a.release == 0.0 {
+                a.release_for = RELEASE_FOR;
+            }
+            let_go_step(calm, settled, off, legs, a.release, dt)
+        };
         if release > 0.0 && a.release == 0.0 {
             note(format!(
                 "{:08X}: [np let go] {:.1} u off the animation (its legs {legs:.1}, the rest \
-                 {off:.1}): blended into it over {RELEASE_FOR:.1} s, then let go",
+                 {off:.1}): blended into it over {:.1} s, then let go{}",
                 a.id,
-                legs.max(off)
+                legs.max(off),
+                a.release_for,
+                if blocked {
+                    " (the actor kept off the body by what is beside it)"
+                } else {
+                    ""
+                }
             ));
         }
         a.release = release;
@@ -2990,6 +3025,9 @@ fn move_reference(e: &mut Engine, a: &mut NpActor) {
         if length(left) > 1e-3 {
             np.give_back(scale(left, 1.0 / k));
         }
+        // Stopped short (by more than half) by what is beside it: the actor cannot reach the body
+        // (its capsule wider than the body's feet by a rail or a crate).
+        a.blocked = length(left) > 0.5 * length(mv);
         if let Some(why) = said {
             note(format!(
                 "{:08X}: [np move] the actor moved {:.0} of {:.0} units to the body: {why}",
@@ -3931,6 +3969,13 @@ pub(crate) fn let_go_step(
 
 /// The legs' blend into the animation before a calm body is let go (s).
 pub const RELEASE_FOR: f32 = 0.5;
+/// The actor's moves to a calm standing body stopped short this long (s) by what is beside it
+/// (a rail, a crate: its capsule is wider than the body's feet), the body up to
+/// [`BLOCKED_OFF_MOST`] off its animation blends back onto it over [`BLOCKED_RELEASE_FOR`] (s)
+/// and is let go.
+pub const BLOCKED_LET_GO: f32 = 1.0;
+pub const BLOCKED_OFF_MOST: f32 = 30.0;
+pub const BLOCKED_RELEASE_FOR: f32 = 1.0;
 /// A blend cut off is eased back out this many times as fast as it came in (a quarter second
 /// from all the way in).
 const RELEASE_BACK: f32 = 2.0;

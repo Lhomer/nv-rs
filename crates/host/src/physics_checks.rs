@@ -319,9 +319,16 @@ pub fn judge(
         );
     }
     if expect.rises {
+        // From the fall of its last heavy hit (one knocking it down again as it rose begins its
+        // settle again).
+        let heavy_at = frames
+            .iter()
+            .filter(|f| f.hit >= LIGHT_HIT)
+            .map(|f| f.t)
+            .fold(f32::NEG_INFINITY, f32::max);
         let down_at = poses
             .iter()
-            .find(|p| p.1 < 0.55 * st || p.2 > 60.0)
+            .find(|p| p.0 >= heavy_at && (p.1 < 0.55 * st || p.2 > 60.0))
             .map(|p| p.0);
         let up_at = down_at.and_then(|d| {
             poses

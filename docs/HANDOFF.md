@@ -7,6 +7,42 @@ machinery runs.
 
 ## Resume here
 
+### Claude, 2026-11-29 (Patrick's 12:13 clips on 502e996: stuck contorting after a hand-back, a weak Anti-Materiel Rifle)
+
+**Status: see the commit.** Causes from the log and the code, each with a test that runs the real
+path over the stand-in (the replay's three new checks) or a unit test of the decision:
+- Handed back crouched: a stagger pinned against the hitching rail (the pelvis 60 of 67, the hips
+  0.15 m lowered) passed `Posture::upright` and went back to New Physics' standing balance, which
+  went down at once. The hand-back now needs `fit_to_hand_back` (92% of the standing pelvis, the
+  hips lowered at most 0.06 m); not fit by the stagger's end, it goes down on Delirium.
+- Down on New Physics' own after a hand-back, Delirium only took it again on a new hit, so New
+  Physics' own rise had it for 80 s (its face-down rise drives the thighs about 82 degrees past the
+  data's limits as its squat has them, and never gets the feet under it: the known-open
+  downed-face-down rise). Now Delirium takes it again at once (`a.dl.again`), down on Delirium.
+- The settle: 0.7 s at least (still for 0.6 s) and, after three rises given up, none (the choice
+  made again next frame stood it 0.01 s on). A body Delirium has had now lies `DL_SETTLE` (3 s)
+  from going down and again after its rises are given up.
+- A knockdown as it rose: `Np::fall_now` kept the Down it had, its rise wished, so "downed" and
+  "rising" came a frame apart. `Np::knock_down` starts the downed controller afresh. Delirium's
+  "it lies settled" on a body it never moved (standing) no longer counts as down.
+- The Anti-Materiel Rifle's 391 N s got the same shot force as 120 N s (`SHOT_MOST`, kept: more
+  flung the head). A knockdown on a body that is up now throws it, every part alike, along the hit
+  (`knock_kick`: 0.6 of its push past the topple speed, at most 1.8 m/s: about 2 for the AMR, 0.3
+  for the self-test's 160 N s) and lets go of its feet after `knock_fall_by` (1.5 s up to twice
+  the threshold, 0.35 s from three times).
+- By the obstacles (CI's `rail-stagger`, and Patrick's clip B after its hand-back): the actor's
+  capsule is wider than the body's feet, its move to the body stopped 12 units short every frame,
+  and the body, held on its balance off its animation, was never let go. A calm body whose actor's
+  moves stop short a second blends back onto its animation over a second and is let go
+  (`BLOCKED_LET_GO`).
+- New checks (docs/PHYSICS-SELFTEST.md): it settles before it rises (on the old code every
+  scenario that goes down rose 0.9 to 2.4 s after), every rise on Delirium, a heavy hit knocks it
+  back (PC only: the stand-in's fall is scripted). New scenarios: `amr-standing` (self-test and
+  CI), `rail-stagger` (CI). "rise reaches upright in time" counts from the fall of the last heavy
+  hit (a knockdown mid-rise settles again).
+- **Next action:** Patrick's self-test on the PC (the AMR's throw against "no launch" at 9 m/s is
+  the one only Delirium's own body can show), and his room clips by the rail and with the AMR.
+
 ### Claude, 2026-11-28 (Patrick's 12:56 clip on bcf87f7: get-ups snapping to standing, a headshot launch, a splayed leg)
 
 **Status: see the commit.** Three causes found in the log and the code; the stand-in cannot show
