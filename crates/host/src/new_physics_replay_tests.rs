@@ -328,6 +328,7 @@ fn replay(s: &Scenario) -> (Vec<String>, bool) {
             drawn,
             hit: struck,
             rising: p.as_ref().is_some_and(|p| p.down && p.rise),
+            down: p.as_ref().is_some_and(|p| p.down),
             floor: rig_fixture::floor_at(f.reference()).unwrap_or(floor),
             owner: p.as_ref().map_or("animation", |p| p.owner),
             havok: p.as_ref().is_some_and(|p| p.handing.is_some()),

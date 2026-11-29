@@ -105,6 +105,10 @@ struct NpActor {
     /// Downed: how long its centre has been still ([`SETTLE_STILL`]) since it went down or last
     /// moved (s).
     still_for: f32,
+    /// Downed: its downed clock when its settle last began (0 as it went down; its rises given
+    /// up, then), and that clock last frame (one going back is a fresh knockdown).
+    rest_from: f32,
+    down_last: f32,
     fired: f32,
     /// Waiting for the main thread to hand it to the game's ragdoll (the reason: "steps",
     /// "unreachable", "path", "give up", "death"); simulated and drawn meanwhile.
@@ -794,6 +798,8 @@ pub fn claim(e: &mut Engine, actor: u32) -> bool {
             choice_for: 0.0,
             fails: 0,
             still_for: 0.0,
+            rest_from: 0.0,
+            down_last: 0.0,
             fired: 0.0,
             handing: None,
             handing_frames: 0,
@@ -1712,8 +1718,11 @@ pub fn apply(e: &mut Engine) {
                 if up {
                     a.choice = "stand";
                 } else {
+                    // Its settle again in full before the next try ([`DL_SETTLE`]; the choice
+                    // made again next frame stood it 0.01 s on: Patrick's 12:13 clip).
                     a.choice = "settle";
                     a.still_for = 0.0;
+                    a.rest_from = np.down.as_ref().map_or(0.0, |d| d.since);
                     np.rise = false;
                 }
             }
@@ -1733,6 +1742,25 @@ pub fn apply(e: &mut Engine) {
                     }
                 ));
                 np.fall_now("kept from the game's ragdoll");
+            }
+            // Handed back upright, then down on New Physics' own (a pose its balance could not
+            // hold, or a fall of its own): Delirium has it again at once from New Physics' pose,
+            // down on Delirium, its settle and its rise Delirium's. Left on New Physics' own
+            // get-up, Patrick's 12:13 clip contorted for 80 s and never stood.
+            if a.dl.body.is_none()
+                && a.dl.back
+                && !a.dl.again
+                && np.down.is_some()
+                && !is_dead(e, a.actor)
+            {
+                a.dl.again = true;
+                a.dl.tried = false;
+                note_event(format!(
+                    "{:08X}: [np delirium] down on New Physics' own after it was handed back: \
+                     Delirium takes it again from New Physics' pose (its settle and its rise on \
+                     Delirium)",
+                    a.id
+                ));
             }
         }
         if a.handing.is_none()
@@ -3394,6 +3422,10 @@ pub const DOWN_SPREAD: f32 = 0.6;
 pub const DOWN_TRIES: u32 = 3;
 /// After a rise gives up, the AI waits this long before it tries again (s).
 pub const RISE_AGAIN: f32 = 1.0;
+/// A body Delirium has had lies this long (s) before its rise, from going down and again after
+/// its rises are given up (Patrick's rule: settle 3 s, then up to 5 s to rise; his 12:13 clips
+/// rose 1.5 s after an Anti-Materiel Rifle knockdown, and 0.01 s after each give-up).
+pub const DL_SETTLE: f32 = 3.0;
 
 /// The actor's combat target: its vtable's `GetCombatTarget` (slot `0x42c`, as the game's own
 /// `GetCombatTarget` script function calls it). Not a field: `actor + 0x42c` held 480.0
@@ -3595,7 +3627,15 @@ fn downed(e: &mut Engine, a: &mut NpActor, dt: f32) -> bool {
         a.still_for = 0.0;
     }
     let settling = !np.rise && a.still_for < SETTLE_FOR && since < SETTLE_MOST;
-    let choice = if since < DOWN_SETTLE || settling {
+    // Down afresh (its downed clock went back: a knockdown as it rose): its settle and its tries
+    // from the start.
+    if since < a.down_last {
+        a.rest_from = 0.0;
+        a.fails = 0;
+    }
+    a.down_last = since;
+    let resting = a.dl.had && since - a.rest_from < DL_SETTLE;
+    let choice = if since < DOWN_SETTLE || settling || resting {
         "settle"
     } else if a.fails >= DOWN_TRIES {
         "give up"

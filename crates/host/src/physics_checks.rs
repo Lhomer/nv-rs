@@ -24,6 +24,8 @@ pub struct Frame {
     pub hit: f32,
     /// New Physics' rise under way (downed, its rise asked for).
     pub rising: bool,
+    /// New Physics has it downed (its downed controller: lying, settling, rising).
+    pub down: bool,
     /// Who has the body (`crate::new_physics::Watch::owner`; `animation` once let go).
     pub owner: &'static str,
     /// Waiting for, or handed to, the game's ragdoll.
@@ -126,6 +128,22 @@ pub const LIMITS_AFTER: f32 = 0.25;
 pub const UNDER_MOST: f32 = 5.0;
 /// Stood again, the game's animation has it back within this (s).
 pub const BACK_WITHIN: f32 = 6.0;
+/// Down (or knocked down again mid-rise by a hit of at least [`LIGHT_HIT`]), it settles this
+/// long (s) before its rise begins (Patrick's rule: settle 3 s, then rise; his 12:13 clips rose
+/// 1.5 s and one frame after AMR knockdowns), [`SETTLE_SLACK`] a frame's slack.
+pub const SETTLE_LEAST: f32 = 3.0;
+pub const SETTLE_SLACK: f32 = 0.05;
+/// A body Delirium has had never rises on New Physics' own for longer than this (s): its rise
+/// is Delirium's (Patrick's 12:13 clip: handed back crouched against a rail, New Physics' own
+/// balance went down and its own rise contorted for 80 s).
+pub const NP_RISE_MOST: f32 = 0.25;
+/// A hit of at least this (N s, an Anti-Materiel Rifle's 356 to 391) knocks the body back: its
+/// pelvis at [`THROWN_SPEED`] m/s flat within [`THROWN_WITHIN`] s, and down within
+/// [`THROWN_DOWN`] s (Patrick's 12:13 clips: balanced 0.6 s, then a heap where it stood).
+pub const THROWN_HIT: f32 = 300.0;
+pub const THROWN_SPEED: f32 = 1.5;
+pub const THROWN_WITHIN: f32 = 0.3;
+pub const THROWN_DOWN: f32 = 1.2;
 
 /// The pelvis over the floor (game units) and the torso's lean from upright (degrees) of a pose.
 pub fn stance(drawn: &[(M3, V3)], floor: f32) -> Option<(f32, f32)> {
@@ -543,6 +561,115 @@ pub fn judge(
         },
         Where::Both,
     );
+    // Each rise begun only after its settle: [`SETTLE_LEAST`] since it went down, or since a hit
+    // of at least [`LIGHT_HIT`] knocked it down again as it lay or rose.
+    let mut down_from: Option<f32> = None;
+    let mut was_rising = false;
+    let mut short: Option<(f32, f32)> = None;
+    let mut rises = 0;
+    for f in frames {
+        if !f.down {
+            down_from = None;
+        } else if down_from.is_none() || f.hit >= LIGHT_HIT {
+            down_from = Some(f.t);
+        }
+        if f.rising && !was_rising {
+            rises += 1;
+            if let Some(d) = down_from {
+                let settled = f.t - d;
+                if settled + SETTLE_SLACK < SETTLE_LEAST && short.map_or(true, |s| settled < s.1) {
+                    short = Some((f.t, settled));
+                }
+            }
+        }
+        was_rising = f.rising;
+    }
+    check(
+        "it settles before it rises",
+        short.is_none(),
+        match short {
+            Some((t, s)) => format!(
+                "a rise began at {t:.2} s, {s:.2} s after it went down (at least \
+                 {SETTLE_LEAST:.0})"
+            ),
+            None => format!("{rises} rise(s), each at least {SETTLE_LEAST:.0} s after it went down"),
+        },
+        Where::Both,
+    );
+    // A body Delirium has had: its rise is Delirium's, never New Physics' own for more than a
+    // moment (a refusal's frame).
+    let mut np_rise = (0.0f32, 0.0f32);
+    if let Some(h) = frames.iter().position(|f| f.owner.starts_with("delirium")) {
+        let mut run = 0.0f32;
+        for f in &frames[h..] {
+            if f.rising && f.owner == "new physics" {
+                run += f.dt;
+                if run > np_rise.0 {
+                    np_rise = (run, f.t);
+                }
+            } else {
+                run = 0.0;
+            }
+        }
+    }
+    check(
+        "every rise on Delirium",
+        np_rise.0 <= NP_RISE_MOST,
+        if np_rise.0 > 0.0 {
+            format!(
+                "rising on New Physics' own at most {:.2} s (to {:.1} s; at most {NP_RISE_MOST:.2})",
+                np_rise.0, np_rise.1
+            )
+        } else {
+            "never rising on New Physics' own once Delirium had it".into()
+        },
+        Where::Both,
+    );
+    // A heavy hit on a standing body knocks it back and down.
+    let root = crate::new_physics::model().root;
+    let mut weak: Option<(f32, f32, Option<f32>)> = None;
+    let mut heavy = 0;
+    for (i, f) in frames.iter().enumerate() {
+        if f.hit < THROWN_HIT || f.down || f.dead {
+            continue;
+        }
+        heavy += 1;
+        let mut fastest = 0.0f32;
+        let mut down_at = None;
+        for w in frames[i..].windows(2) {
+            if w[1].t - f.t > THROWN_DOWN.max(THROWN_WITHIN) {
+                break;
+            }
+            if w[1].t - f.t <= THROWN_WITHIN && w[1].dt > 0.0 {
+                if let (Some(a), Some(b)) = (w[0].drawn.get(root), w[1].drawn.get(root)) {
+                    let flat = length([b.1[0] - a.1[0], b.1[1] - a.1[1], 0.0]);
+                    fastest = fastest.max(flat / UNITS / w[1].dt);
+                }
+            }
+            if down_at.is_none() && (w[1].down || lying(w[1].owner)) {
+                down_at = Some(w[1].t - f.t);
+            }
+        }
+        if fastest < THROWN_SPEED || down_at.is_none() {
+            weak.get_or_insert((f.t, fastest, down_at));
+        }
+    }
+    check(
+        "a heavy hit knocks it back",
+        weak.is_none(),
+        match weak {
+            Some((t, v, d)) => format!(
+                "the hit at {t:.2} s: the pelvis at most {v:.2} m/s flat within {THROWN_WITHIN:.1} \
+                 s (at least {THROWN_SPEED:.1}), {}",
+                match d {
+                    Some(d) => format!("down {d:.2} s after"),
+                    None => format!("not down within {THROWN_DOWN:.1} s"),
+                }
+            ),
+            None => format!("{heavy} heavy hit(s) standing, each thrown back and down"),
+        },
+        Where::Pc,
+    );
     // Down again of its own: lying again with no hit just before.
     let mut last_hit = f32::NEG_INFINITY;
     let mut was_lying = false;
@@ -577,7 +704,6 @@ pub fn judge(
     let mut slide = (0.0f32, 0.0f32);
     let mut down_since: Option<f32> = None;
     let mut window: Vec<&Frame> = Vec::new();
-    let root = crate::new_physics::model().root;
     for f in frames {
         let down = lying(f.owner) && !f.drawn.is_empty();
         if !down || f.hit > 0.0 {

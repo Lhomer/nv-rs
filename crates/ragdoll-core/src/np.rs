@@ -2463,6 +2463,18 @@ impl Np {
         self.balance.fall_reason = reason;
     }
 
+    /// Knocked down afresh (a hit past the knockdown threshold on a body another controller had
+    /// rising or standing): down from now, its settle and its rise from the start, its rise's wish
+    /// dropped. [`Np::fall_now`] keeps a Down it has as it is, its rise with it: Patrick's 12:13
+    /// clips, "downed" and "rising" a frame apart after each Anti-Materiel Rifle hit as it rose.
+    pub fn knock_down(&mut self, reason: &'static str) {
+        self.down = Some(Down::fresh());
+        self.rise = false;
+        self.balance.phase = Phase::Falling;
+        self.balance.since = 0.0;
+        self.balance.fall_reason = reason;
+    }
+
     pub fn phase(&self) -> Phase {
         self.balance.phase
     }

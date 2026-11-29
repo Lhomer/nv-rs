@@ -375,6 +375,15 @@ impl DlBody for StandIn {
         }
         Ok(())
     }
+    fn kick(&mut self, dv: Vec3) -> Result<(), String> {
+        // Tipping over its feet, its fall is its own (the kick is in the fall's way already).
+        if !matches!(self.state, State::Falling(..)) {
+            for v in &mut self.vel {
+                *v += dv;
+            }
+        }
+        Ok(())
+    }
     fn rise(&mut self, on: bool, _help: f32) -> Result<(), String> {
         self.rise = on;
         Ok(())

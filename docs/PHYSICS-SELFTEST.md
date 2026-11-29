@@ -37,6 +37,7 @@ console's `kill`, the target's essential flag cleared first).
 | `rise-head-hit` | a heavy hit, then a .44 (57.4 N s) on the head a second into its rise | rises at its own pace (never stood up in a moment) |
 | `rise-knockdown` | a heavy hit, then an Anti-Materiel Rifle round (355.7 N s) on the head a second into its rise | down again, then rises |
 | `headshot-knockdown` | an Anti-Materiel Rifle round on the head standing | down (never thrown through the air), then rises |
+| `amr-standing` | an Anti-Materiel Rifle round on the chest standing (Patrick's 12:13 clips) | thrown back and down, settles 3 s, then rises |
 
 ### Unattended: `Launcher.exe --update-and-physics-test`
 
@@ -121,7 +122,7 @@ player than the phone range's spot (`FLAT_CLEAR`), clear of its railing, half wa
 wall; a replay line `obstacles` lays them (about their size) behind the target. A PC replay's scenario is acted by the self-test's plan of its name (until down, until
 rising, its waits), its hits as recorded, so each hit and the kill land where they did in the fall
 and the rise; a synthetic one at its frames. The CI runs `physics_replay::synthetic()` (the same scenarios at 120 frames a second, flat, on
-a slope and in a trench's bumps, 6 units high every 140). A replay from the player's PC runs the same way:
+a slope and in a trench's bumps, 6 units high every 140), and one of its own, `rail-stagger`: two 63.2 N s hits 1.7 s apart with the obstacles behind the target, as Patrick's 12:13 clip pressed it against the hitching rail (it must stay up, or, handed back and down, rise on Delirium). A replay from the player's PC runs the same way:
 
 ```
 NV_PHYSICS_REPLAY=physics-selftest-...-replay.txt cargo test -p host --lib replay_from_the_file -- --nocapture
@@ -150,6 +151,9 @@ Each check is in `crate::physics_checks` and is the same in both layers.
 | never sliding while limp (from 1 s lying, no 0.5 s with the pelvis 15 units across and no bone 4 units about it) | counts | counts |
 | every rise with its hands planted (rising with the pelvis under 60% of standing, a wrist within 15 units of the ground) | counts | counts |
 | never the game's ragdoll (no hand-over to it, no frame waiting for one) | counts | counts |
+| it settles before it rises (each rise at least 3 s after it went down, or after a hit of 100 N s or more knocked it down again as it lay or rose) | counts | counts |
+| every rise on Delirium (once Delirium had the body, never rising on New Physics' own for more than 0.25 s) | counts | counts |
+| a heavy hit knocks it back (a hit of 300 N s or more on a standing body: the pelvis at 1.5 m/s flat within 0.3 s, down within 1.2 s) | counts | INFO only |
 
 What only real Delirium can show (its stagger keeps it up, its muscles lift it) counts only on the
 PC; over the stand-in those lines say whether the integration let it happen (INFO). "The AI has it

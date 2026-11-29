@@ -301,6 +301,8 @@ pub(crate) trait DlBody: Send {
     fn balancing(&self) -> bool;
     fn should_get_up(&self, after: f32) -> bool;
     fn relax(&mut self) -> Result<(), String>;
+    /// The whole body's velocity changed by `dv` (m/s), every part alike.
+    fn kick(&mut self, dv: Vec3) -> Result<(), String>;
     fn rise(&mut self, on: bool, help: f32) -> Result<(), String>;
     fn follow(&mut self, parts: &[Transform]) -> Result<(), String>;
     fn set_part(&mut self, part: usize, state: &PartState) -> Result<(), String>;
@@ -348,6 +350,9 @@ impl DlBody for RealBody {
     }
     fn relax(&mut self) -> Result<(), String> {
         self.agent.relax()
+    }
+    fn kick(&mut self, dv: Vec3) -> Result<(), String> {
+        self.agent.kick(dv)
     }
     fn rise(&mut self, on: bool, help: f32) -> Result<(), String> {
         self.agent.rise(&self.world, on, help)
@@ -425,6 +430,8 @@ pub(crate) struct Dl {
     pub dying: Option<u32>,
     /// Knocked down (a hit past the knockdown threshold): seconds since, until it is down.
     pub knocked_for: Option<f32>,
+    /// How long that knockdown may keep its feet (s, [`knock_fall_by`]).
+    pub knock_by: f32,
     /// Falling from a knockdown (until New Physics' rise has it): its pose drawn inside the
     /// skeleton's limits from the knockdown on, never first as it lands ([`draws_in_limits`]).
     pub falling: bool,
@@ -497,6 +504,39 @@ pub(crate) const STAGGER_LEAST: f32 = 1.0;
 pub(crate) const KNOCKED_HEALTH: f32 = 0.0;
 /// Knocked down and still on its feet this long after (s): its muscles off, it goes down.
 pub(crate) const KNOCK_FALL_BY: f32 = 1.5;
+/// A knockdown [`KNOCK_HARD`] times past the threshold or more lets go of its feet after only
+/// [`KNOCK_FALL_SOONEST`] (s): an Anti-Materiel Rifle round (3.4 times) balanced 0.6 s on
+/// Delirium's own feet and dropped in a heap where it stood (Patrick's 12:13 clips).
+pub(crate) const KNOCK_FALL_SOONEST: f32 = 0.35;
+pub(crate) const KNOCK_HARD: f32 = 3.0;
+
+/// How long a knocked-down body may stay on its feet (s) for a hit `ratio` times the topple
+/// speed: [`KNOCK_FALL_BY`] up to twice it, [`KNOCK_FALL_SOONEST`] from [`KNOCK_HARD`] times
+/// it, straight between.
+pub(crate) fn knock_fall_by(ratio: f32) -> f32 {
+    let r = if ratio.is_finite() {
+        ((ratio - 2.0) / (KNOCK_HARD - 2.0)).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    KNOCK_FALL_BY + (KNOCK_FALL_SOONEST - KNOCK_FALL_BY) * r
+}
+
+/// A knockdown on a body up (standing, staggering, rising) throws the whole of it along the hit,
+/// flat: this share of the hit's push past the topple speed (m/s), at most
+/// [`KNOCK_KICK_MOST`]. Delirium's shot force stays capped ([`SHOT_MOST`]: more flung the head),
+/// so without it an Anti-Materiel Rifle round fell as a 120 N s hit does, a crumple where it stood
+/// (Patrick's 12:13 clips); the kick is every part's alike, no limb whipped by it.
+pub(crate) const KNOCK_KICK_SHARE: f32 = 0.6;
+pub(crate) const KNOCK_KICK_MOST: f32 = 1.8;
+
+/// The knockdown's throw (m/s) for a hit pushing `speed` m/s against the topple speed `topple`.
+pub(crate) fn knock_kick(speed: f32, topple: f32) -> f32 {
+    if !(speed.is_finite() && topple.is_finite()) {
+        return 0.0;
+    }
+    (KNOCK_KICK_SHARE * (speed - topple)).clamp(0.0, KNOCK_KICK_MOST)
+}
 pub(crate) const STAGGER_MOST: f32 = 6.0;
 
 /// Whether New Physics' own bodies are the real body of an actor whose Delirium slot is `slot`
@@ -692,14 +732,32 @@ pub(crate) const UP_STILL_FOR: f32 = 0.3;
 /// The longest Delirium's body may take to come upright after New Physics stood (s).
 pub(crate) const UP_MOST: f32 = 3.0;
 
+/// Handed back to the game's animation only upright, this tall (share of its standing pelvis)
+/// and its hips lowered at most [`HAND_BACK_LOWER`] (m) by New Physics' balance: Patrick's 12:13
+/// clip, a stagger pinned crouched against a hitching rail (the pelvis 60 of 67, the hips 0.15 m
+/// lowered) passed [`Posture::upright`], was handed back, and New Physics' own balance went down
+/// at once. A 9mm's stagger is handed back at 0.95 to 0.97 of its height.
+pub(crate) const HAND_BACK_PELVIS: f32 = 0.92;
+pub(crate) const HAND_BACK_LOWER: f32 = 0.06;
+
+/// Whether a body standing on Delirium's muscles (staggering, or stood by New Physics' rise) is
+/// fit to go back to the game's animation: upright, tall and not crouched (`lower`: New Physics'
+/// balance's hips lowered, m).
+pub(crate) fn fit_to_hand_back(pose: &Posture, standing: f32, lower: f32) -> bool {
+    pose.upright(standing)
+        && pose.pelvis_up >= HAND_BACK_PELVIS * standing
+        && lower <= HAND_BACK_LOWER
+}
+
 /// The next [`Own`] of a body on Delirium's muscles or lying (not [`Own::Hit`]): from whether New
-/// Physics' controller has it downed and rising, and whether Delirium's body is upright and how
-/// fast it moves (m/s), `dt` seconds on.
+/// Physics' controller has it downed and rising, whether Delirium's body is fit to go back to the
+/// game's animation ([`fit_to_hand_back`]) and how fast it moves (m/s), `dt` seconds on. Not fit
+/// when its time is up: down on Delirium ([`Change::Stuck`]), never handed back crouched.
 pub(crate) fn next_own(
     own: Own,
     np_down: bool,
     np_rise: bool,
-    upright: bool,
+    fit: bool,
     speed: f32,
     dt: f32,
 ) -> (Own, Option<Change>) {
@@ -718,13 +776,13 @@ pub(crate) fn next_own(
         Own::Stagger { .. } if np_down => (Own::Down, Some(Change::Fell)),
         Own::Stagger { since, still } => {
             let since = since + dt;
-            let still = if upright && speed < UP_STILL {
+            let still = if fit && speed < UP_STILL {
                 still + dt
             } else {
                 0.0
             };
             let next = Own::Stagger { since, still };
-            if still >= UP_STILL_FOR && since >= STAGGER_LEAST || since >= STAGGER_MOST && upright {
+            if still >= UP_STILL_FOR && since >= STAGGER_LEAST || since >= STAGGER_MOST && fit {
                 (next, Some(Change::Upright))
             } else if since >= STAGGER_MOST {
                 (next, Some(Change::Stuck))
@@ -736,7 +794,7 @@ pub(crate) fn next_own(
         Own::Up { .. } if np_down => (Own::Down, Some(Change::BackDown)),
         Own::Up { since, still } => {
             let since = since + dt;
-            let still = if upright && speed < UP_STILL {
+            let still = if fit && speed < UP_STILL {
                 still + dt
             } else {
                 0.0
@@ -746,7 +804,7 @@ pub(crate) fn next_own(
             // the animation all the same, New Physics' standing balance carrying it till it is
             // calm, never dropped from its feet (Patrick's PC run on 8c17bf8: the trench's body
             // stood stepping at 0.29 m/s, was dropped, and Delirium threw its legs 54 units).
-            if still >= UP_STILL_FOR || since >= UP_MOST && upright {
+            if still >= UP_STILL_FOR || since >= UP_MOST && fit {
                 (next, Some(Change::Upright))
             } else if since >= UP_MOST {
                 (next, Some(Change::Stuck))
@@ -869,6 +927,7 @@ impl Dl {
             killed: false,
             dying: None,
             knocked_for: None,
+            knock_by: KNOCK_FALL_BY,
             falling: false,
             own: Own::Hit,
             ground: None,
@@ -963,6 +1022,11 @@ impl Dl {
         let p = ragdoll_core::flinch::length(dir);
         self.agent
             .shot(part_of_body(body), at, d, health, shot_force(p))
+    }
+
+    /// The whole body thrown by `dv` (m/s, every part alike).
+    pub(crate) fn kick(&mut self, dv: V3) -> Result<(), String> {
+        self.agent.kick(Vec3::from_array(dv))
     }
 
     /// A blast at `centre` (game units), reaching `radius` (game units), `speed` m/s at its centre.
@@ -1757,7 +1821,9 @@ pub(crate) fn frame_for(
                 note_event(format!(
                     "{id:08X}: [np delirium] taken{}: Delirium has it from its pose (its own body; \
                      its facts {facts:?})",
-                    if slot.again {
+                    if slot.again && slot.back {
+                        " again from New Physics' pose, down after it was handed back"
+                    } else if slot.again {
                         " again after a refusal, from New Physics' pose"
                     } else if slot.back {
                         " again by a new hit"
@@ -1832,6 +1898,14 @@ pub(crate) fn frame_for(
                 slot.pain = pain;
                 shots += 1;
                 knocked |= knock;
+                // Up (standing, staggering, rising or held standing), not lying: a knockdown
+                // throws it ([`knock_kick`]) and lets go of its feet as soon as its size says.
+                let up = !d.killed
+                    && match d.own {
+                        Own::Down => false,
+                        Own::Rise | Own::Up { .. } => true,
+                        Own::Hit | Own::Stagger { .. } => np.down.is_none(),
+                    };
                 if knock {
                     if let Err(why) = toppled(id, d, slot.pain, topple) {
                         failed = Some(why);
@@ -1841,7 +1915,20 @@ pub(crate) fn frame_for(
                 // stagger, never its fall); past it, that little is left (its shot task's fall: told
                 // the actor's full health, every knockdown of Patrick's PC run on fcb591c staggered
                 // and stood again).
-                d.shot(b, point, impulse, if knock { KNOCKED_HEALTH } else { 1.0 })
+                let r = d.shot(b, point, impulse, if knock { KNOCKED_HEALTH } else { 1.0 });
+                if knock && up && r.is_ok() {
+                    d.knock_by = d.knock_by.min(knock_fall_by(slot.pain / topple));
+                    let kick = knock_kick(speed, topple);
+                    let flat = ragdoll_core::flinch::length([impulse[0], impulse[1], 0.0]);
+                    if kick > 0.0 && flat > 1e-6 {
+                        let k = kick / flat;
+                        d.kick([impulse[0] * k, impulse[1] * k, 0.0])
+                    } else {
+                        r
+                    }
+                } else {
+                    r
+                }
             }
             DlHit::Blast(c, r, speed) => {
                 knocked = true;
@@ -2142,12 +2229,13 @@ pub(crate) fn frame_for(
     if d.own == Own::Hit {
         if let Some(t) = d.knocked_for.as_mut() {
             *t += dt;
-            if *t >= KNOCK_FALL_BY && !pose.downed(d.standing) {
+            if *t >= d.knock_by && !pose.downed(d.standing) {
                 d.knocked_for = None;
                 note_event(format!(
-                    "{}: knocked down and still on its feet {KNOCK_FALL_BY:.1} s after: its \
-                     muscles off, it goes down",
-                    said("still up", &pose, d)
+                    "{}: knocked down and still on its feet {:.2} s after: its muscles off, it \
+                     goes down",
+                    said("still up", &pose, d),
+                    d.knock_by
                 ));
                 if let Err(why) = d.agent.relax() {
                     return refused(id, &why, slot, np, Some(drawn));
@@ -2155,17 +2243,23 @@ pub(crate) fn frame_for(
             }
         }
         // Down (fallen over, on the ground, or lying settled): Delirium keeps it; New Physics'
-        // downed controller is made at once (never "falling, not yet down", which the host hands
-        // to the game's ragdoll: Patrick's 23:11 log) and reads the body as it lies.
-        if done == Some("it lies settled") || pose.downed(d.standing) {
+        // downed controller is made afresh at once (never "falling, not yet down", which the
+        // host hands to the game's ragdoll: Patrick's 23:11 log; never the rise it had when
+        // knocked down as it rose: "downed" and "rising" a frame apart, Patrick's 12:13 clips)
+        // and reads the body as it lies. Settled standing is not down (an Anti-Materiel Rifle
+        // round it never moved was "downed" standing, then "rising"): a knockdown goes down by
+        // its time ([`knock_fall_by`]).
+        let lies = done == Some("it lies settled") && !pose.upright(d.standing);
+        if lies || pose.downed(d.standing) {
             note_event(format!(
                 "{}: downed on Delirium (Delirium keeps the body; New Physics' downed controller \
                  reads it as it lies, its settle, then its rise on Delirium's muscles)",
                 said("downed", &pose, d),
             ));
-            np.fall_now("downed on Delirium");
+            np.knock_down("downed on Delirium");
             d.own = Own::Down;
             d.knocked_for = None;
+            d.knock_by = KNOCK_FALL_BY;
         } else if done.is_some() && d.knocked_for.is_none() {
             // It stood balanced again two seconds: upright, still, its animation's again (never
             // a knockdown, which goes down).
@@ -2199,7 +2293,7 @@ pub(crate) fn frame_for(
         d.own,
         np.down.is_some(),
         np.rise,
-        pose.upright(d.standing),
+        fit_to_hand_back(&pose, d.standing, np.balance.lower),
         pose.speed,
         dt,
     );
@@ -3144,6 +3238,117 @@ mod tests {
             still: 0.0
         }));
         assert!(!topples(Own::Down) && !topples(Own::Hit));
+    }
+
+    /// Patrick's 12:13 clip: a stagger pinned crouched against a hitching rail (the pelvis 60 of
+    /// 67, the torso 13 degrees from upright, 0.07 m/s, the hips 0.15 m lowered) is never handed
+    /// back to the game's animation, still or not, early or at the stagger's longest: it goes down
+    /// on Delirium. A 9mm's stagger (the pelvis 64 to 66 of 67 or 68) is handed back as before.
+    #[test]
+    fn a_crouched_stagger_is_never_handed_back() {
+        let p = |up: f32, lean: f32, speed: f32| Posture {
+            pelvis_up: up,
+            lean,
+            speed,
+            outside: 0.0,
+            com: [0.0; 3],
+            v: [0.0; 3],
+            feet: [0.0; 3],
+        };
+        let crouched = p(60.0, 13.0, 0.07);
+        assert!(crouched.upright(67.0), "the old test let it go");
+        assert!(!fit_to_hand_back(&crouched, 67.0, 0.15));
+        assert!(!fit_to_hand_back(&crouched, 67.0, 0.0));
+        assert!(!fit_to_hand_back(&p(66.0, 5.0, 0.0), 67.0, 0.15));
+        for (up, st) in [(64.0, 67.0), (65.0, 68.0), (66.0, 68.0), (67.0, 68.0)] {
+            assert!(fit_to_hand_back(&p(up, 6.0, 0.03), st, 0.02), "{up} of {st}");
+        }
+        let dt = 1.0 / 120.0;
+        let fit = fit_to_hand_back(&crouched, 67.0, 0.15);
+        let mut own = Own::Stagger {
+            since: 0.0,
+            still: 0.0,
+        };
+        let mut change = None;
+        for _ in 0..(8.0 / dt) as usize {
+            let (n, c) = next_own(own, false, false, fit, crouched.speed, dt);
+            own = n;
+            if c.is_some() {
+                change = c;
+                break;
+            }
+        }
+        assert_eq!(change, Some(Change::Stuck));
+        let mut own = Own::Up {
+            since: 0.0,
+            still: 0.0,
+        };
+        let mut change = None;
+        for _ in 0..(8.0 / dt) as usize {
+            let (n, c) = next_own(own, false, false, fit, crouched.speed, dt);
+            own = n;
+            if c.is_some() {
+                change = c;
+                break;
+            }
+        }
+        assert_eq!(change, Some(Change::Stuck));
+    }
+
+    /// Knocked down as it rises (Patrick's 12:13 clips: an Anti-Materiel Rifle round mid-rise),
+    /// New Physics' downed controller starts afresh: no rise wished, its rise's progress gone, its
+    /// downed clock at nought, so the body lies on Delirium (no [`Change::Rising`] the next frame).
+    /// [`Np::fall_now`] kept the rise it had: "downed" and "rising" a frame apart.
+    #[test]
+    fn a_knockdown_mid_rise_lies_down_afresh() {
+        let anim = bodies_posed(ID, [100.0, 200.0, 300.0]);
+        let mut np = ragdoll_core::np::Np::new(crate::new_physics::model().clone(), &anim, 1.0);
+        let rising = |np: &mut ragdoll_core::np::Np| {
+            np.fall_now("test");
+            let d = np.down.as_mut().unwrap();
+            d.since = 6.0;
+            d.rising = 1.2;
+            d.rise_best = 0.6;
+            np.rise = true;
+        };
+        rising(&mut np);
+        np.fall_now("downed on Delirium");
+        assert!(np.rise && np.down.as_ref().unwrap().rising > 1.0, "fall_now keeps the rise");
+        assert_eq!(
+            next_own(Own::Down, np.down.is_some(), np.rise, false, 0.0, 1.0 / 120.0).1,
+            Some(Change::Rising)
+        );
+        rising(&mut np);
+        np.knock_down("downed on Delirium");
+        let d = np.down.as_ref().unwrap();
+        assert!(!np.rise && d.since == 0.0 && d.rising == 0.0 && d.rise_best == 0.0);
+        assert_eq!(
+            next_own(Own::Down, np.down.is_some(), np.rise, false, 0.0, 1.0 / 120.0),
+            (Own::Down, None)
+        );
+    }
+
+    /// A knockdown lets go of its feet by [`KNOCK_FALL_BY`] up to twice past the threshold and by
+    /// [`KNOCK_FALL_SOONEST`] from [`KNOCK_HARD`] times on (an Anti-Materiel Rifle round's 3.4);
+    /// its throw is nothing at the threshold, a third of a metre a second for the self-test's
+    /// 160 N s, about 2 m/s for an Anti-Materiel Rifle round's 4.83 m/s, never past
+    /// [`KNOCK_KICK_MOST`].
+    #[test]
+    fn a_heavier_knockdown_goes_over_sooner_and_further() {
+        assert_eq!(knock_fall_by(1.0), KNOCK_FALL_BY);
+        assert_eq!(knock_fall_by(2.0), KNOCK_FALL_BY);
+        assert!((knock_fall_by(4.83 / 1.41) - KNOCK_FALL_SOONEST).abs() < 1e-6);
+        let mid = knock_fall_by(2.5);
+        assert!(mid < KNOCK_FALL_BY && mid > KNOCK_FALL_SOONEST, "{mid}");
+        assert_eq!(knock_fall_by(f32::NAN), KNOCK_FALL_BY);
+        assert_eq!(knock_kick(1.41, 1.41), 0.0);
+        assert_eq!(knock_kick(0.3, 1.41), 0.0);
+        let heavy = knock_kick(160.0 / 81.0, 1.41);
+        assert!(heavy > 0.25 && heavy < 0.45, "{heavy}");
+        let amr = knock_kick(4.83, 1.41);
+        assert!(amr > 1.5 && amr <= KNOCK_KICK_MOST, "{amr}");
+        assert_eq!(knock_kick(50.0, 1.41), KNOCK_KICK_MOST);
+        assert_eq!(knock_kick(f32::NAN, 1.41), 0.0);
     }
 
     /// A 9mm's 25 N s gets under half of Delirium's own shot force, a 60 N s hit all of it, and

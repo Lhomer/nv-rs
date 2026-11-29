@@ -233,6 +233,15 @@ pub const PLANS: &[Plan] = &[
         expect: "rises",
         watch: 14.0,
     },
+    // Patrick's 12:13 clips: an Anti-Materiel Rifle round in the chest of a body standing (it
+    // balanced 0.6 s, dropped in a heap where it stood and rose 1.5 s after).
+    Plan {
+        name: "amr-standing",
+        place: Place::Flat,
+        acts: &[Act::Hit("Bip01 Spine1", AMR, From::Front)],
+        expect: "rises",
+        watch: 14.0,
+    },
 ];
 
 /// Seconds the target is left to settle after it is placed, and the whole run's most (s).
@@ -685,6 +694,7 @@ fn observe(e: &mut Engine, run: &mut Run, dt: f32) {
         ground: ground_under,
         hit: std::mem::take(&mut run.struck),
         rising: w.as_ref().is_some_and(|w| w.down && w.rise),
+        down: w.as_ref().is_some_and(|w| w.down),
         floor,
         owner: w.as_ref().map_or("animation", |w| w.owner),
         havok: w.as_ref().is_some_and(|w| w.handing.is_some()),
@@ -1145,6 +1155,7 @@ pub(super) mod tests {
             "rise-head-hit",
             "rise-knockdown",
             "headshot-knockdown",
+            "amr-standing",
         ] {
             assert!(names.contains(&n), "{n}");
         }

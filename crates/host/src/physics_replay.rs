@@ -315,6 +315,33 @@ pub fn synthetic() -> Vec<Scenario> {
             vec![(60, "Bip01 Head", 355.7, back)],
             None,
         ),
+        // Patrick's 12:13 clips: an Anti-Materiel Rifle round in the chest of a body standing
+        // (it balanced 0.6 s and dropped in a heap where it stood, then rose 1.5 s after), and two
+        // 63.2 N s hits 1.7 s apart with the range's obstacles in the way (pressed against the
+        // hitching rail, it was handed back crouched; New Physics' own balance went down and its
+        // own rise contorted for 80 s).
+        s(
+            "amr-standing",
+            "rises",
+            14.0,
+            [0.0; 2],
+            vec![(60, "Bip01 Spine1", 355.7, back)],
+            None,
+        ),
+        Scenario {
+            obstacles: true,
+            ..s(
+                "rail-stagger",
+                "stays",
+                12.0,
+                [0.0; 2],
+                vec![
+                    (60, "Bip01 Spine2", 63.2, back),
+                    (268, "Bip01 Spine2", 63.2, back),
+                ],
+                None,
+            )
+        },
     ]
 }
 
