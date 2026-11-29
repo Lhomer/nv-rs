@@ -37,12 +37,18 @@ const KNOWN_OPEN: &[(&str, &str)] = &[];
 ///   weights) and its rise with no hand planted went with the limits drawn from the knockdown on
 ///   (Patrick's PC run on 6f0d82e), and came back with the catching steps' stance limit
 ///   (`np_balance::STANCE_MOST`, Patrick's 12:56 clip): on those slopes a step held to it lands hard.
+///   With the 3 s settle (`DL_SETTLE`) its limp arm lies a moment longer on them: 5.1 units under
+///   the ground under it once (at most 5).
+/// - With the 3 s settle, `downed-face-down`'s rise never ends upright either (its rise from lying
+///   flat, as on 8c17bf8 below).
 const KNOWN_OPEN_PC_5F52C0E: &[(&str, &str)] = &[
     ("downed-face-down", "the AI has it again"),
     ("downed-face-down", "never down again of its own"),
+    ("downed-face-down", "the rise ends with no snap"),
     ("trench", "the AI has it again"),
     ("trench", "no launch"),
     ("trench", "every rise with its hands planted"),
+    ("trench", "never under the ground"),
 ];
 
 /// The way from the player through the target (flat, unit): the way its plan's first hit from the
@@ -483,8 +489,19 @@ fn the_range_obstacles_never_shove_the_body() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
-/// Open over Patrick's PC run on 8c17bf8 (`replays/pc-8c17bf8.txt`), each reported to him.
-const KNOWN_OPEN_PC_8C17BF8: &[(&str, &str)] = &[];
+/// Open over Patrick's PC run on 8c17bf8 (`replays/pc-8c17bf8.txt`), each reported to him:
+/// - `downed-face-down`: with the 3 s settle (`DL_SETTLE`, Patrick's rule) the rise begins from the
+///   stand-in lying flat on its front, as on 5f52c0e's `downed-face-down` below: New Physics' rise
+///   of an actor with no weapon drawn (the tests' mannequin; the rise from the front's stages, onto
+///   the knees and a foot forward, are an armed actor's) sits up, the torso 44 degrees from
+///   upright, never brings its feet under it, and is given up three times. Begun 0.9 s after it
+///   went down, before it lay flat, it stood. The planted-hands rise from the front, not the
+///   integration's.
+const KNOWN_OPEN_PC_8C17BF8: &[(&str, &str)] = &[
+    ("downed-face-down", "the rise ends with no snap"),
+    ("downed-face-down", "the AI has it again"),
+    ("downed-face-down", "never down again of its own"),
+];
 
 /// Patrick's PC run on 8c17bf8 (the game's self-test with Delirium, its flat scenarios on clear
 /// ground; `replays/pc-8c17bf8.txt`), run again over the stand-in, each scenario acted by its

@@ -40,6 +40,12 @@ path over the stand-in (the replay's three new checks) or a unit test of the dec
   back (PC only: the stand-in's fall is scripted). New scenarios: `amr-standing` (self-test and
   CI), `rail-stagger` (CI). "rise reaches upright in time" counts from the fall of the last heavy
   hit (a knockdown mid-rise settles again).
+- Open since the 3 s settle (listed in the replay tests, each explained): `downed-face-down` on
+  the 8c17bf8 and 5f52c0e replays now rises from the stand-in lying flat on its front, and New
+  Physics' rise of an unarmed actor (the mannequin: the front stages are an armed actor's) sits
+  up and stalls, given up three times; begun 0.9 s after going down it had stood. 5f52c0e's
+  made-up trench: a limp arm 5.1 units under its ground (at most 5). The planted-hands rise from
+  the front is the next thing to fix (bug 1c of the report).
 - **Next action:** Patrick's self-test on the PC (the AMR's throw against "no launch" at 9 m/s is
   the one only Delirium's own body can show), and his room clips by the rail and with the AMR.
 

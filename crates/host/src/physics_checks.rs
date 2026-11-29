@@ -599,7 +599,9 @@ pub fn judge(
                 "a rise began at {t:.2} s, {s:.2} s after it went down (at least \
                  {SETTLE_LEAST:.0})"
             ),
-            None => format!("{rises} rise(s), each at least {SETTLE_LEAST:.0} s after it went down"),
+            None => {
+                format!("{rises} rise(s), each at least {SETTLE_LEAST:.0} s after it went down")
+            }
         },
         Where::Both,
     );

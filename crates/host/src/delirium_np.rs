@@ -3261,7 +3261,10 @@ mod tests {
         assert!(!fit_to_hand_back(&crouched, 67.0, 0.0));
         assert!(!fit_to_hand_back(&p(66.0, 5.0, 0.0), 67.0, 0.15));
         for (up, st) in [(64.0, 67.0), (65.0, 68.0), (66.0, 68.0), (67.0, 68.0)] {
-            assert!(fit_to_hand_back(&p(up, 6.0, 0.03), st, 0.02), "{up} of {st}");
+            assert!(
+                fit_to_hand_back(&p(up, 6.0, 0.03), st, 0.02),
+                "{up} of {st}"
+            );
         }
         let dt = 1.0 / 120.0;
         let fit = fit_to_hand_back(&crouched, 67.0, 0.15);
@@ -3313,9 +3316,20 @@ mod tests {
         };
         rising(&mut np);
         np.fall_now("downed on Delirium");
-        assert!(np.rise && np.down.as_ref().unwrap().rising > 1.0, "fall_now keeps the rise");
+        assert!(
+            np.rise && np.down.as_ref().unwrap().rising > 1.0,
+            "fall_now keeps the rise"
+        );
         assert_eq!(
-            next_own(Own::Down, np.down.is_some(), np.rise, false, 0.0, 1.0 / 120.0).1,
+            next_own(
+                Own::Down,
+                np.down.is_some(),
+                np.rise,
+                false,
+                0.0,
+                1.0 / 120.0
+            )
+            .1,
             Some(Change::Rising)
         );
         rising(&mut np);
@@ -3323,7 +3337,14 @@ mod tests {
         let d = np.down.as_ref().unwrap();
         assert!(!np.rise && d.since == 0.0 && d.rising == 0.0 && d.rise_best == 0.0);
         assert_eq!(
-            next_own(Own::Down, np.down.is_some(), np.rise, false, 0.0, 1.0 / 120.0),
+            next_own(
+                Own::Down,
+                np.down.is_some(),
+                np.rise,
+                false,
+                0.0,
+                1.0 / 120.0
+            ),
             (Own::Down, None)
         );
     }
