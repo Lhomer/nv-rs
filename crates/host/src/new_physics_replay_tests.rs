@@ -30,24 +30,18 @@ const KNOWN_OPEN: &[(&str, &str)] = &[];
 ///   with a hand planted 25 units out carrying 350 to 500 N, never brings its feet under it, and
 ///   is given up and tried again. The planted-hands rise's step from sitting to crouching, not the
 ///   integration's; Patrick's PC run on 8a9b4a4's face down rise stands (its replay passes).
-/// - `trench`, the AI has it again: that run's trench ground is only its bumps' height (15.8
-///   units) laid as a sine every 100 units, 37-degree slopes everywhere (its ground grid as cast
-///   was not recorded yet); New Physics' standing balance never comes calm on it. The ground as
-///   cast on Patrick's PC run on 8a9b4a4 (its grid) passes. Its launch (the floor past 25 body
-///   weights) and its rise with no hand planted went with the limits drawn from the knockdown on
-///   (Patrick's PC run on 6f0d82e), and came back with the catching steps' stance limit
-///   (`np_balance::STANCE_MOST`, Patrick's 12:56 clip): on those slopes a step held to it lands hard.
-///   With the 3 s settle (`DL_SETTLE`) its limp arm lies a moment longer on them: 5.1 units under
-///   the ground under it once (at most 5).
+/// - `trench`: that run's trench ground is only its bumps' height (15.8 units) laid as a sine every
+///   100 units, 37-degree slopes everywhere (its ground grid as cast was not recorded yet). With
+///   the 3 s settle (`DL_SETTLE`) its limp arm lies a moment longer on them: 5.1 units under the
+///   ground under it once (at most 5). Its balance never coming calm, its launch and its rise with
+///   no hand planted (open since the catching steps' stance limit, Patrick's 12:56 clip) pass
+///   since the settle and the blend back of a body its actor cannot reach (Patrick's 12:13 clips).
 /// - With the 3 s settle, `downed-face-down`'s rise never ends upright either (its rise from lying
 ///   flat, as on 8c17bf8 below).
 const KNOWN_OPEN_PC_5F52C0E: &[(&str, &str)] = &[
     ("downed-face-down", "the AI has it again"),
     ("downed-face-down", "never down again of its own"),
     ("downed-face-down", "the rise ends with no snap"),
-    ("trench", "the AI has it again"),
-    ("trench", "no launch"),
-    ("trench", "every rise with its hands planted"),
     ("trench", "never under the ground"),
 ];
 
