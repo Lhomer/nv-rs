@@ -303,17 +303,18 @@ pub fn world_frame(e: &mut Engine, this: Ptr, target: u32, skip_world: u8) {
         }
     }
 
-    typed_call!(
-        FAMILY,
+    // By address: nv-rs's weighty combat registers over the world pass (`overridable.tsv`: New
+    // Physics reads what each reacting actor is drawn with there and sets its worlds after it),
+    // so the world frame calls whatever has it.
+    e.call(
         0x0087_3200,
-        pass::world_pass(
-            e,
+        &args![
             this,
             accumulator,
             u32::from(draw_world),
-            0,
-            accumulator_flag
-        )
+            0u32,
+            u32::from(accumulator_flag)
+        ],
     );
     // Port-added: the world is drawn (`engine_core::world_drawn`, as the translation notes it).
     engine_core::world_drawn::world_drawn(e);
