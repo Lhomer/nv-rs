@@ -4360,6 +4360,37 @@ fn master_child_has_active_particles() {
     .assert_same();
 }
 
+/// nv-rs's lStewieAl's Tweaks row S0037 (`fixNullParticleSystemsCrash`, `0xC5EBD9`): with the row
+/// on, a child system with no particle object (+0xb8) is passed over, native as translated (the
+/// exe, and a body without the row, call through the missing object).
+#[test]
+fn master_child_has_active_particles_with_stewie_s0037() {
+    Diff::new(entry!(
+        0x00c5_eb90,
+        engine_typed::scene::master::child_has_active_particles(Ptr<_>) -> bool
+    ))
+    .master(0x00c5_eb90)
+    .inputs(&[
+        Input::Of(&[1, 3, 4]),
+        Input::Of(&[0, 0b11_1101, 0b1101, 0b11_1111]),
+    ])
+    .setup(|e, case| {
+        e.set_stewie(engine_core::extend::stewie::PARTICLE_SYSTEM_NULL_DATA, true);
+        let s = Master {
+            children: case.word(0),
+            active: case.word(1),
+            ..Master::default()
+        };
+        let m = master_system(e, s);
+        // The first child's particle object gone.
+        let first = e.mem.u32(e.mem.u32(m + 0xd0));
+        e.mem.set_u32(first + 0xb8, 0);
+        vec![m]
+    })
+    .run()
+    .assert_same();
+}
+
 #[test]
 fn master_clear_unreferenced_emitters() {
     Diff::new(entry!(

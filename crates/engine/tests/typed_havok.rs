@@ -1568,6 +1568,41 @@ fn havok_entity_activate() {
         .assert_same();
 }
 
+/// nv-rs's lStewieAl's Tweaks row S0199.04 (`MiscCrashFixes`, `0xC9C1DC`): with the row on, an
+/// entity with no simulation island is not activated, native as translated (the translation
+/// carries the row; the native family's body must too, or the row is lost with the family on).
+#[test]
+fn havok_entity_activate_with_stewie_s0199_04() {
+    Diff::new(entry!(0x00c9_c1d0, bodies::activate(Ptr)))
+        .hk()
+        .inputs(&[Input::Of(&[0, 1, 3]), Input::Of(&[0, 5]), Input::Of(&[1, 0])])
+        .setup(|e, c| {
+            e.set_stewie(engine_core::extend::stewie::HKP_ENTITY_NULL_ISLAND, true);
+            world(e);
+            let entity = block(e, 0x100, &[0x5555_5555; 64]);
+            let island = match c.word(0) {
+                0 => 0,
+                k => {
+                    let island = block(e, 0x30, &[0x3333_3333; 12]);
+                    e.mem
+                        .set_u8(island + 0x26, [0, 0x43, 0x04, 0x08][k as usize]);
+                    island
+                }
+            };
+            e.mem.set_u32(entity + 0xcc, island);
+            e.mem.set_u8(entity + 0xe8, c.word(1) as u8);
+            let w = block(e, 0x310, &[0x2222_2222; 196]);
+            words(e, w + 0x304, &[0x0302_0100]);
+            e.mem.set_u32(entity + 8, c.word(2) * w);
+            words(e, SWAP, &[entity, w]);
+            e.register(0x00cb_5500, activate_island);
+            e.register(0x00c9_0ed0, words_slot);
+            vec![entity]
+        })
+        .run()
+        .assert_same();
+}
+
 /// `InterlockedDecrement` and `InterlockedIncrement` (the imports): the word down or up by one, its
 /// new value.
 fn interlocked<const UP: bool>(e: &mut Engine, a: &[u32]) -> Ret {

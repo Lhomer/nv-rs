@@ -587,6 +587,32 @@ fn movement_actor_move() {
     .assert_same();
 }
 
+/// nv-rs's lStewieAl's Tweaks row S0410 (`GodmodePreventsLegCrippleSound`, `0x8A655C` and
+/// `0x8A6607`): with the row on and the actor the player in god mode, its landing's sound and pain
+/// are skipped, native as translated.
+#[test]
+fn movement_actor_move_with_stewie_s0410() {
+    Diff::new(entry!(
+        0x008a_62b0,
+        movement::actor_move(Ptr<_>, f32, u32, u32) -> u32
+    ))
+    .common()
+    .inputs(&[Input::Of(&SEEDS), Input::Of(&TIMES), Input::Of(&MOVE_FLAGS)])
+    .max_cases(768)
+    .setup(|e, case| {
+        e.set_stewie(
+            engine_core::extend::stewie::GODMODE_NO_LEG_CRIPPLE_SOUND,
+            true,
+        );
+        let w = world(e, case.word(0));
+        e.mem.set_u32(0x011d_ea3c, w.actor);
+        e.mem.set_u8(0x011e_07ba, 1);
+        vec![w.actor, case.word(1), 0x0bad_0010, case.word(2)]
+    })
+    .run()
+    .assert_same();
+}
+
 /// The angles `SetLooking` and `SetHeading` get: inside and beyond the bounds, beyond pi, NaNs.
 const ANGLES: [u32; 8] = [
     0,
