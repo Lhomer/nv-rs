@@ -2797,6 +2797,94 @@ fn a_render_target_sampled_before_it_is_drawn_into_is_counted_and_said_once() {
     assert_eq!(d.wgpu_errors(), 0);
 }
 
+/// A shadow map drawn as the game's shadow-map pass draws one (`MTRenderFrustumDepthMap`; stage 2,
+/// PR 2.1 makes the pass a native section of its own, so with `NV_WGPU_FRAME_NATIVE=1` every
+/// target, depth surface and clear here is a packet entry): the map's render-target texture and
+/// its own depth surface set, a white clear of colour, depth and stencil, two draws into it where
+/// the nearer wins by the map's depth, then the back buffer and the scene's depth surface set back
+/// and the map sampled over the screen. The screen shows the nearer draw's blue: the map's clear
+/// came before its draws, and the scene's depth (cleared to 0, which no draw at 0.25 passes) did
+/// not take part.
+#[test]
+fn a_shadow_map_drawn_into_its_own_target_and_depth_is_sampled_after() {
+    let Some(mut g) = Gpu::new(16, 1) else { return };
+    const MAP: u32 = 0x1A50;
+    const MAP_DS: u32 = 0x1A60;
+    const PS_TEX: u32 = 0x1A70;
+    target_texture(&mut g, MAP, MAP + 1, 4, A8R8G8B8);
+    g.run(Cmd::CreateSurface {
+        device: DEVICE,
+        surface: MAP_DS,
+        depth: true,
+        width: 4,
+        height: 4,
+        format: D24S8,
+        multisample: 0,
+        quality: 0,
+        flag: 0,
+    });
+    // The scene: green, its depth at 0.
+    g.clear(3, 0xff00_ff00, 0.0);
+    // The map.
+    g.run(Cmd::SetRenderTarget {
+        device: DEVICE,
+        index: 0,
+        surface: MAP + 1,
+    });
+    g.run(Cmd::SetDepthStencilSurface {
+        device: DEVICE,
+        surface: MAP_DS,
+    });
+    g.clear(7, 0xffff_ffff, 1.0);
+    g.colour([0.0, 0.0, 1.0, 1.0]);
+    g.cover(0.25);
+    g.colour([1.0, 0.0, 0.0, 1.0]);
+    g.cover(0.75);
+    // The screen, sampling the map.
+    g.run(Cmd::SetRenderTarget {
+        device: DEVICE,
+        index: 0,
+        surface: RT,
+    });
+    g.run(Cmd::SetDepthStencilSurface {
+        device: DEVICE,
+        surface: DS,
+    });
+    // ps_2_0: dcl t0; dcl_2d s0; texld r0, t0, s0; mov oC0, r0 (t0, which the vertex shader does
+    // not write, reads 0: the map's first texel).
+    let mut ps = vec![0xFFFF_0200];
+    ps.extend(ins(31, &[0x8000_0000, 0xB00F_0000]));
+    ps.extend(ins(31, &[0x9000_0000, 0xA00F_0800]));
+    ps.extend(ins(66, &[0x800F_0000, 0xB0E4_0000, 0xA0E4_0800]));
+    ps.extend(ins(1, &[0x800F_0800, 0x80E4_0000]));
+    ps.push(END);
+    let t = words(&ps);
+    g.run(Cmd::CreateShader {
+        device: DEVICE,
+        shader: PS_TEX,
+        pixel: true,
+        tokens: Data::Bytes(&t),
+    });
+    g.run(Cmd::SetShader {
+        device: DEVICE,
+        pixel: true,
+        shader: PS_TEX,
+    });
+    g.run(Cmd::SetTexture {
+        device: DEVICE,
+        sampler: 0,
+        texture: MAP,
+    });
+    g.state(ZENABLE, 0);
+    g.quad(0.5);
+    assert_eq!(
+        g.pixels(),
+        vec![[255, 0, 0, 255]; 256],
+        "the map's nearer draw, blue"
+    );
+    assert_eq!(g.b.inner.device().map(|d| d.wgpu_errors()), Some(0));
+}
+
 /// The register blocks are written only when what they carry changed, and only up to the
 /// highest constant the bound shaders read: within one pass, (1) a change of only a vertex
 /// constant moves the next draw; (2) a vertex shader reading a constant beyond the ones the last
@@ -7764,4 +7852,55 @@ fn a_native_chunk_hands_over_every_state_it_carries() {
     g.clear(3, 0, 1.0);
     g.cover(0.5);
     assert_eq!(g.reds(), vec![255; 16], "after the second section");
+}
+
+/// A clear reads the viewport, the scissor rectangle and its switch set before it (stage 2, PR
+/// 2.0: with `NV_WGPU_FRAME_NATIVE=1` the sets and the clear are a section's packet, and the clear
+/// reads the native block the packet brought up to date): a colour clear of the viewport cut by
+/// the scissor rectangle, then one of a rectangle with the whole target's viewport.
+#[test]
+fn a_clear_reads_the_viewport_and_scissor_set_before_it() {
+    const SCISSORTESTENABLE: u32 = 174;
+    let Some(mut g) = Gpu::new(8, 1) else { return };
+    let (black, green, white) = ([0, 0, 0, 255], [0, 255, 0, 255], [255; 4]);
+    g.clear(1, 0xff00_0000, 1.0);
+    g.run(Cmd::SetViewport {
+        device: DEVICE,
+        viewport: [2, 2, 4, 4, 0f32.to_bits(), 1f32.to_bits()],
+    });
+    g.state(SCISSORTESTENABLE, 1);
+    g.run(Cmd::SetScissorRect {
+        device: DEVICE,
+        rect: [0, 0, 8, 5],
+    });
+    g.clear(1, 0xff00_ff00, 1.0);
+    g.state(SCISSORTESTENABLE, 0);
+    g.run(Cmd::SetViewport {
+        device: DEVICE,
+        viewport: [0, 0, 8, 8, 0f32.to_bits(), 1f32.to_bits()],
+    });
+    let rect = [7u32, 7, 8, 8];
+    g.run(Cmd::Clear {
+        device: DEVICE,
+        count: 1,
+        rects: Some(Data::from_words(&rect)),
+        flags: 1,
+        colour: 0xffff_ffff,
+        z: 0,
+        stencil: 0,
+        model: 0,
+    });
+    let px = g.pixels();
+    for y in 0..8 {
+        for x in 0..8 {
+            let want = if (x, y) == (7, 7) {
+                white
+            } else if (2..6).contains(&x) && (2..5).contains(&y) {
+                green
+            } else {
+                black
+            };
+            assert_eq!(px[8 * y + x], want, "pixel {x},{y}");
+        }
+    }
 }

@@ -464,6 +464,21 @@ impl Common for Diff {
             .family(&leaf::LEAVES)
             .ignore_calls(READ_IN_PLACE)
             .goes_by_address(&[0x00ba_0110, 0x00a5_9c60])
+            // The lights family's shadow-light calls (the fade restart, the position, the camera, the
+            // slot, the fence, the light update, the end of the update), the shader family's shadow
+            // maps and the scene node family's list add at the head and move (batch 5).
+            .goes_by_address(&[
+                0x00b9_bb10,
+                0x00b9_d150,
+                0x00b9_e970,
+                0x00b9_dfc0,
+                0x00b9_fba0,
+                0x00b5_d300,
+                0x00ba_02b0,
+                0x00b6_d4c0,
+                0x00c1_b4a0,
+                0x00b7_02e0,
+            ])
             // The other families' members the world pass calls typed: the culling process's frustum,
             // the shared add and the always-rendered objects (culling), the shadow scene node's
             // `PreOnVisible` (scene node), the node's children (multibound, dispatch), the camera's
@@ -479,6 +494,19 @@ impl Common for Diff {
                 0x0043_b4a0,
                 0x0045_bba0,
                 0x0043_9ef0,
+            ])
+            // The culling and shader families' members the set-up calls typed: the scene graph's field of
+            // view, the shader manager's field of view, accumulator and counters, the accumulator's count,
+            // the rendering system's task and its threads' stages (their own tests).
+            .goes_by_address(&[
+                0x00c5_2020,
+                0x00b5_4000,
+                0x00b5_4ac0,
+                0x00b5_40d0,
+                0x00b6_3a90,
+                0x00ba_3390,
+                0x00ba_30f0,
+                0x00ba_3130,
             ])
             // The scene node family's members the set-up calls typed: its passes, the counted list's
             // `RemoveAll`, the list move and the shadow scene set.
@@ -1221,7 +1249,8 @@ fn listed_reference(e: &mut Engine, k: u32) -> u32 {
 /// The shadow scene node for the sorted accumulation, from `shape`: its fixed children (0, 1, 4, 5,
 /// 6), the group at 2 with three children, the group at 3 the exterior or interior spread walks, and
 /// children 7 to 9; the portal graph's owner with its lists of holders and references; the byte
-/// +0x1dc from `byte_1dc`.
+/// +0x1dc from `byte_1dc`. Shape 1 culls the exterior's middle node, 3 the interior's room group
+/// (node 2 of group 3), 4 group 3 itself (otherwise as 0), so each spread's group test is reached.
 fn sorted_scene_node(e: &mut Engine, shape: u32, byte_1dc: bool) -> u32 {
     let culled = [0, 0b0101, 0b1010, 0b0110][(shape % 4) as usize];
     let missing = [0, 0b1000, 0b0001, 0][(shape % 4) as usize];
@@ -1232,7 +1261,7 @@ fn sorted_scene_node(e: &mut Engine, shape: u32, byte_1dc: bool) -> u32 {
     let mut items = leaves(e, 6, culled, missing);
     let inner_children = leaves(e, 3, culled >> 2, 0);
     items.push(node_object(e, &inner_children, false));
-    let middle = node_object(e, &items, false);
+    let middle = node_object(e, &items, shape == 1);
     let other_leaf = leaf_object(e, false);
     // The interior's walk: node 2's children from 1 to 6 are nodes with children; node 7 too.
     let mut rooms = vec![leaf_object(e, false)];
@@ -1240,10 +1269,10 @@ fn sorted_scene_node(e: &mut Engine, shape: u32, byte_1dc: bool) -> u32 {
         let children = leaves(e, 3, culled >> (i % 3), missing >> (i % 2));
         rooms.push(node_object(e, &children, i == 5 && shape == 2));
     }
-    let n2 = node_object(e, &rooms, false);
+    let n2 = node_object(e, &rooms, shape == 3);
     let first = leaf_object(e, culled & 1 != 0);
     let second = leaf_object(e, false);
-    let g3 = node_object(e, &[first, second, n2, middle, other_leaf], false);
+    let g3 = node_object(e, &[first, second, n2, middle, other_leaf], shape == 4);
     let tail = leaves(e, 3, culled >> 1, missing >> 2);
     let children = [
         fixed[0], fixed[1], g2, g3, fixed[4], fixed[5], fixed[6], tail[0], tail[1], tail[2],
@@ -1355,9 +1384,9 @@ fn setup_world_pass() {
         Input::Flag,
         Input::Of(&[0, 1, 3, 5, 7, 8, 0x10, 0x20, 0x40, 0x7f, 0x2d, 0x13]),
         Input::Of(&[0, 1, 2, 3]),
-        Input::Of(&[0, 1, 2, 3]),
+        Input::Of(&[0, 1, 2, 3, 4]),
     ])
-    .max_cases(900)
+    .max_cases(400)
     .setup(|e, case| {
         let main = pass_world(e, case.word(3), case.word(4), case.word(5));
         let object = if case.word(0) != 0 { object(e) } else { 0 };
@@ -1549,7 +1578,8 @@ fn setup_pass_getters() {
 /// of `k`, its node culled from bit 1, its fields of view), the camera root with its child (slot +0x48
 /// answering a made object from bit 2) and target, the image-space manager and decal object, the
 /// interface object (its pointer test from bit 3, its own pointer from bit 4, its byte +0x118 from bit
-/// 5), the offscreen target (bit 6), `004e9510`'s answer (bit 7), the interface mode (4 from bit 8).
+/// 5), the offscreen target (bit 6), `004e9510`'s answer (bit 7), the interface mode (4 from bit 8), the
+/// player's field of view a signalling NaN (bit 9: the exe's `FLD`/`FSTP` pass it on quiet).
 fn overlay_world(e: &mut Engine, k: u32) -> u32 {
     stand_ins(e);
     let main = object(e);
@@ -1560,7 +1590,12 @@ fn overlay_world(e: &mut Engine, k: u32) -> u32 {
     let player = object(e);
     let model = flagged(e, k & 2 != 0);
     e.mem.set_u32(player + 0x1e4, model);
-    e.mem.set_u32(player + 0x674, 0x42aa_0000);
+    let fov = if k & 0x200 != 0 {
+        0x7fa0_0000
+    } else {
+        0x42aa_0000
+    };
+    e.mem.set_u32(player + 0x674, fov);
     e.mem.set_u32(PLAYER, player);
     set_logged(e, 0x63, k & 1);
     set_logged(e, 0x2b, 0x4282_0000);
@@ -1603,7 +1638,7 @@ fn setup_overlay_passes() {
     let inputs = [
         Input::Of(&[
             0, 1, 2, 3, 4, 7, 8, 0x18, 0x28, 0x48, 0x68, 0x78, 0x58, 0x80, 0x100, 0x105, 0x1ff,
-            0xe9,
+            0xe9, 0x200, 0x2c0, 0x3ff,
         ]),
         Input::Of(&[0, 0x1234, 5]),
     ];

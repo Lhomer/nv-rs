@@ -6395,6 +6395,13 @@ pub fn direct_holds() -> bool {
     DIRECT.with(Cell::get) == 2
 }
 
+/// Whether this thread has direct calls on, the device lock held for them or not yet (tests: a
+/// native section's pass turns them on, `native_draw::pass`).
+#[doc(hidden)]
+pub fn direct_on_here() -> bool {
+    DIRECT.with(Cell::get) != 0
+}
+
 /// The world draw's halves begin on `e`'s thread: direct calls on with the switch (stepped threads too, where
 /// a call goes by its address with the time slice counted as by the vtable, so a stepped run is unchanged).
 /// Answers whether they were turned on here (then [`direct_end`] after the halves).
@@ -6669,21 +6676,49 @@ fn native_ready(e: &Engine, this: u32, slot: u32) -> Option<(u32, Ready)> {
     }
     // The per-call guard the look stands for (what the usual way's device entry checked at every
     // call before the look): a change that did not look again is caught here in debug builds.
-    debug_assert!(
-        world.device.held_here()
-            && DIRECT.with(Cell::get) == 2
-            && RECORDING.with(Cell::get) == 0
-            && crate::native_draw::in_section()
-            && e.real.as_ref().is_some_and(|c| std::ptr::eq(c.world, world)),
-        "the device entry's look is stale: device lock held here {}, direct calls {}, recorder {}, \
-         in a section {}",
-        world.device.held_here(),
-        DIRECT.with(Cell::get),
-        RECORDING.with(Cell::get),
-        crate::native_draw::in_section()
-    );
+    #[cfg(debug_assertions)]
+    native_ready_guard(e, slot, &r, world);
     let addr = e.mem.u32(e.mem.u32(this).wrapping_add(slot));
     (addr == r.code.wrapping_add(slot)).then_some((addr, r))
+}
+
+/// Debug builds: the per-call guard the look stands for, at every call [`native_ready`] lets
+/// through: the half holds the device lock (direct calls 2), nothing watched, in a section, the
+/// device entry's taking on, the look's world the engine's, this thread's registrations those of
+/// the look (the same count seen), and the function registered at the slot the layer's own.
+#[cfg(debug_assertions)]
+fn native_ready_guard(e: &Engine, slot: u32, r: &Ready, world: &'static World) {
+    let held = world.device.held_here();
+    let direct = DIRECT.with(Cell::get);
+    let recording = RECORDING.with(Cell::get);
+    let section = crate::native_draw::in_section();
+    let entry = crate::native_draw::entry_on();
+    let same_world = e
+        .real
+        .as_ref()
+        .is_some_and(|c| std::ptr::eq(c.world, world));
+    let late_seen = e.real.as_ref().map(|c| c.late_seen);
+    let own = r.hooks.and_then(|h| (h.own)(slot)).is_some_and(|(f, _)| {
+        e.real.as_ref().is_some_and(|c| {
+            c.locked
+                .device(r.code.wrapping_add(slot))
+                .is_some_and(|g| crate::abi::same_fn(g, f))
+        })
+    });
+    assert!(
+        held && direct == 2
+            && recording == 0
+            && section
+            && entry
+            && same_world
+            && late_seen == Some(r.late)
+            && own,
+        "the device entry's look is stale: device lock held here {held}, direct calls {direct}, \
+         recorder {recording}, in a section {section}, taking on {entry}, the same world \
+         {same_world}, registrations seen {late_seen:?} (at the look {}), the layer's own function \
+         at slot {slot:#x} {own}",
+        r.late
+    );
 }
 
 /// The device entry's look ([`READY`]): inside a section, the device entry's taking on, the half
