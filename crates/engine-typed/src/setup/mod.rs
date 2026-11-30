@@ -68,9 +68,9 @@ fn funcs() -> Vec<(u32, AbiFn)> {
         entry!(0x00b5_b060, lists::drop_lit_shadow_maps(Ptr)),
         entry!(0x00b5_c3c0, lists::drop_shadow_maps(Ptr)),
         // The world pass and the `Main` object's getters and setters around it.
-        // The world pass (`00873200`, `pass::world_pass`) is not a member here: nv-rs's weighty
-        // combat registers over it (`overridable.tsv`), which would turn this whole family's
-        // direct calls off for the run; it is called by address.
+        // The world pass: nv-rs's weighty combat registers over it (`overridable.tsv`), and the
+        // family then goes by address while that runs (its world frame calls it by address).
+        entry!(0x0087_3200, pass::world_pass(Ptr, u32, u32, u8, u8)),
         entry!(0x0087_44a0, pass::camera_motion(u32)),
         entry!(0x0087_4460, pass::set_operations(Ptr, u32)),
         entry!(0x0087_4480, pass::word_fc(Ptr) -> u32),
