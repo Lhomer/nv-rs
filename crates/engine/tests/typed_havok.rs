@@ -1575,7 +1575,11 @@ fn havok_entity_activate() {
 fn havok_entity_activate_with_stewie_s0199_04() {
     Diff::new(entry!(0x00c9_c1d0, bodies::activate(Ptr)))
         .hk()
-        .inputs(&[Input::Of(&[0, 1, 3]), Input::Of(&[0, 5]), Input::Of(&[1, 0])])
+        .inputs(&[
+            Input::Of(&[0, 1, 3]),
+            Input::Of(&[0, 5]),
+            Input::Of(&[1, 0]),
+        ])
         .setup(|e, c| {
             e.set_stewie(engine_core::extend::stewie::HKP_ENTITY_NULL_ISLAND, true);
             world(e);
