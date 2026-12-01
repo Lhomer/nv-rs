@@ -147,8 +147,8 @@ pub const THROWN_HIT: f32 = 300.0;
 pub const THROWN_SPEED: f32 = 1.5;
 pub const THROWN_WITHIN: f32 = 0.3;
 pub const THROWN_DOWN: f32 = 1.2;
-/// Each rise stands (upright) within this long of its start (s), unless a hit of at least
-/// [`LIGHT_HIT`] knocks it down again on the way (Patrick's rule: up to 5 s to rise; his 18:52 clip
+/// Each rise stands (upright) within this long of its start (s; counted on the PC), unless a hit
+/// of at least [`LIGHT_HIT`] knocks it down again on the way or it dies (Patrick's rule: up to 5 s to rise; his 18:52 clip
 /// rose for 7.08 s on New Physics' own).
 pub const RISE_MOST: f32 = 5.0;
 /// Once Delirium has had the body, New Physics' own may carry it down at most this long at a time
@@ -694,7 +694,7 @@ pub fn judge(
     let mut slow: Option<(f32, Option<f32>)> = None;
     let mut started: Option<f32> = None;
     for (i, f) in frames.iter().enumerate() {
-        if f.hit >= LIGHT_HIT {
+        if f.hit >= LIGHT_HIT || f.dead {
             started = None;
         }
         let was = i > 0 && frames[i - 1].rising;
@@ -724,7 +724,9 @@ pub fn judge(
             Some((t0, None)) => format!("a rise from {t0:.1} s not standing {RISE_MOST:.0} s on"),
             None => format!("every rise stood within {RISE_MOST:.0} s"),
         },
-        Where::Both,
+        // The stand-in's rise is New Physics' pose followed, not Delirium's own: its time is
+        // the PC's to judge.
+        Where::Pc,
     );
     // Once Delirium has had the body, New Physics' own never keeps it down.
     let mut np_down = (0.0f32, 0.0f32);

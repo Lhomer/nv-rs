@@ -176,6 +176,29 @@ impl StandIn {
         }
     }
 
+    /// Whether a part is within a wall's face (as [`StandIn::out_of_walls`] would push it out).
+    fn in_a_wall(&self) -> bool {
+        self.parts.iter().any(|p| {
+            self.walls.iter().any(|([a, b, c], n)| {
+                let d = (p.translation - *a).dot(*n);
+                if d >= RADIUS || d <= -WALL_DEPTH {
+                    return false;
+                }
+                let q = p.translation - *n * d;
+                let (v0, v1, v2) = (*b - *a, *c - *a, q - *a);
+                let (d00, d01, d11) = (v0.dot(v0), v0.dot(v1), v1.dot(v1));
+                let (d20, d21) = (v2.dot(v0), v2.dot(v1));
+                let den = d00 * d11 - d01 * d01;
+                if den.abs() < 1e-12 {
+                    return false;
+                }
+                let v = (d11 * d20 - d01 * d21) / den;
+                let w = (d00 * d21 - d01 * d20) / den;
+                v >= 0.0 && w >= 0.0 && v + w <= 1.0
+            })
+        })
+    }
+
     /// Each part within a wall's face (from [`WALL_DEPTH`] behind it to its radius in front) put
     /// back out in front of it, as a collider pushes a body out of a face it is in.
     fn out_of_walls(&mut self) {
@@ -280,6 +303,10 @@ impl DlBody for StandIn {
     }
     fn step(&mut self, dt: f32) -> Result<(), String> {
         let mut done_falling = false;
+        // Tipping over, it stops where a part meets a wall's face (a rail's bar, a wall): it lies
+        // against it from there, as a body falling onto it does (tipped on through it, the CI's
+        // rail threw its parts back out of the bar at hundreds of kN).
+        let was = matches!(self.state, State::Falling(..)).then(|| self.parts.clone());
         match &mut self.state {
             State::Falling(t, axis, pivot, start) => {
                 *t += dt;
@@ -307,6 +334,12 @@ impl DlBody for StandIn {
                 } else if matches!(self.state, State::Lying) {
                     self.still += dt;
                 }
+            }
+        }
+        if let Some(was) = was {
+            if self.in_a_wall() {
+                self.parts = was;
+                done_falling = true;
             }
         }
         if done_falling {
