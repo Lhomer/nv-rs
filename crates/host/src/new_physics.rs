@@ -65,6 +65,17 @@ pub(crate) fn model() -> &'static Model {
     M.get_or_init(Model::fnv)
 }
 
+/// A wall found beside a body: its face (world, metres), where the cast met it (game units), its
+/// top (metres, infinite: none), how far behind the face its top reaches and along the face each
+/// way from the hit (metres, [`top_extent`]), and its bottom (metres; none: down to the ground).
+type FoundWall = (
+    ragdoll_core::np_body::Plane,
+    V3,
+    f32,
+    (f32, f32, f32),
+    Option<f32>,
+);
+
 /// One actor New Physics has.
 struct NpActor {
     /// The last hit was a pellet of a shot of several (a shotgun's): the next in the same frame
@@ -208,15 +219,7 @@ struct NpActor {
     /// top, metres, infinite: none; how far behind the face its top reaches and along the face
     /// each way from the hit, metres, [`top_extent`]): kept while the body stays within
     /// [`WALL_KEEP`] of it.
-    walls: Vec<
-        Vec<(
-            ragdoll_core::np_body::Plane,
-            V3,
-            f32,
-            (f32, f32, f32),
-            Option<f32>,
-        )>,
-    >,
+    walls: Vec<Vec<FoundWall>>,
     /// The steps' edges the ground's casts found (world, metres; found again when the ground is
     /// cast again).
     step_edges: Vec<ragdoll_core::np_body::Edge>,
@@ -2594,15 +2597,7 @@ const WALL_WALKABLE: f32 = 0.64;
 /// those it moved away from dropped.
 fn find_walls(
     e: &mut Engine,
-    walls: &mut Vec<
-        Vec<(
-            ragdoll_core::np_body::Plane,
-            V3,
-            f32,
-            (f32, f32, f32),
-            Option<f32>,
-        )>,
-    >,
+    walls: &mut Vec<Vec<FoundWall>>,
     pose: &[(M3, V3)],
     velocities: &[V3],
     dt: f32,
@@ -2857,19 +2852,7 @@ fn top_extent(e: &mut Engine, hit: V3, n: V3, top: f32, along: V3) -> (f32, f32,
 /// A cast from `centre` along `dir` (unit) for `range` (game units): the face it meets, its
 /// normal from two side rays and a raised one (else against the cast), kept in `walls` unless a
 /// body could stand on it (the floors have those) or it is one kept already.
-fn cast_wall(
-    e: &mut Engine,
-    walls: &mut Vec<(
-        ragdoll_core::np_body::Plane,
-        V3,
-        f32,
-        (f32, f32, f32),
-        Option<f32>,
-    )>,
-    centre: V3,
-    dir: V3,
-    range: f32,
-) {
+fn cast_wall(e: &mut Engine, walls: &mut Vec<FoundWall>, centre: V3, dir: V3, range: f32) {
     let k = ragdoll_core::np_body::UNITS;
     let Some(hit) = crate::active_ragdoll::cast_world(e, centre, dir, range) else {
         return;
