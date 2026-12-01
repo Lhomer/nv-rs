@@ -38,6 +38,8 @@ console's `kill`, the target's essential flag cleared first).
 | `rise-knockdown` | a heavy hit, then an Anti-Materiel Rifle round (355.7 N s) on the head a second into its rise | down again, then rises |
 | `headshot-knockdown` | an Anti-Materiel Rifle round on the head standing | down (never thrown through the air), then rises |
 | `amr-standing` | an Anti-Materiel Rifle round on the chest standing (Patrick's 12:13 clips) | thrown back and down, settles 3 s, then rises |
+| `rail-amr` | an Anti-Materiel Rifle round on the chest standing where the range put it, its hitching rail behind it (Patrick's 18:52 clip) | down against or under the rail, never under the floor; propped on the bar it stands from there, under it it slides out first, then rises (never through the bar) |
+| `rail-lying` | by the rail: a heavy hit, then once it is down an Anti-Materiel Rifle round on it as it lies | knocked down afresh (its settle begun again), then rises clear of the bar |
 
 ### Unattended: `Launcher.exe --update-and-physics-test`
 
@@ -136,7 +138,7 @@ Each check is in `crate::physics_checks` and is the same in both layers.
 | --- | --- | --- |
 | light hit stays standing (the pelvis never under 85% of standing) | counts | INFO only |
 | recovers upright (torso under 15 degrees, pelvis at 90%) | counts | INFO only |
-| rise reaches upright within 9 s of going down (3 s settle, 5 s get-up, the fall) | counts | INFO only |
+| rise reaches upright within 9 s of going down (3 s settle, 5 s get-up, the fall; down: the pelvis under 55% or the torso over 60 degrees, or downed and not upright, as propped on a rail) | counts | INFO only |
 | the rise ends with no snap (no bone over 10 units a frame within a second of upright) | counts | counts |
 | the AI has it again (New Physics lets it go to its animation within 6 s of upright) | counts | counts |
 | the corpse is Delirium's (and the game's ragdoll held on its pose: lootable, draggable) | counts | counts (the hold not asked) |
@@ -154,6 +156,9 @@ Each check is in `crate::physics_checks` and is the same in both layers.
 | it settles before it rises (each rise at least 3 s after it went down, or after a hit of 100 N s or more knocked it down again as it lay or rose) | counts | counts |
 | every rise on Delirium (once Delirium had the body, never rising on New Physics' own for more than 0.25 s) | counts | counts |
 | a heavy hit knocks it back (a hit of 300 N s or more on a standing body: the pelvis at 1.5 m/s flat within 0.3 s, down within 1.2 s) | counts | INFO only |
+| each rise stands within 5 s (from its start; a hit of 100 N s or more begins it again, a death ends it) | counts | INFO only |
+| Delirium keeps the body (once Delirium had it, never down on New Physics' own for more than 0.5 s) | counts | counts |
+| never up through the world (never rising or standing with the world's collision through its torso: a rail's bar) | counts | counts |
 
 What only real Delirium can show (its stagger keeps it up, its muscles lift it) counts only on the
 PC; over the stand-in those lines say whether the integration let it happen (INFO). "The AI has it

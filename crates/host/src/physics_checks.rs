@@ -337,10 +337,18 @@ pub fn judge(
             .filter(|f| f.hit >= LIGHT_HIT)
             .map(|f| f.t)
             .fold(f32::NEG_INFINITY, f32::max);
-        let down_at = poses
+        // Down by its pose, or downed (New Physics' downed controller has it) and not upright:
+        // thrown back against a rail, it lies propped on the bar standing (Patrick's 18:52 clip),
+        // and stands from there.
+        let down_at = frames
             .iter()
-            .find(|p| p.0 >= heavy_at && (p.1 < 0.55 * st || p.2 > 60.0))
-            .map(|p| p.0);
+            .filter(|f| f.t >= heavy_at)
+            .find(|f| {
+                stance(&f.drawn, f.floor).is_some_and(|(p, l)| {
+                    p < 0.55 * st || l > 60.0 || f.down && !f.dead && !upright(p, l)
+                })
+            })
+            .map(|f| f.t);
         let up_at = down_at.and_then(|d| {
             poses
                 .iter()

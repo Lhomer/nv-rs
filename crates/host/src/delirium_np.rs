@@ -759,6 +759,11 @@ pub(crate) const UP_STILL_FOR: f32 = 0.3;
 /// standing balance has it (Patrick's 18:52 clip's rail: upright at 0.22 m/s by the rail's post,
 /// dropped back down and its rise begun again).
 pub(crate) const UP_HELD: f32 = 0.5;
+/// [`Posture::leaning`]: the pelvis at 75% of standing, the torso within 40 degrees, the feet
+/// within 20 units of the floor.
+pub(crate) const LEAN_PELVIS: f32 = 0.75;
+pub(crate) const LEAN_MOST: f32 = 40.0;
+pub(crate) const LEAN_FEET: f32 = 20.0;
 /// The longest Delirium's body may take to come upright after New Physics stood (s).
 pub(crate) const UP_MOST: f32 = 3.0;
 
@@ -1219,6 +1224,16 @@ pub(crate) struct Posture {
 }
 
 impl Posture {
+    /// Leaning, not lying: the pelvis at [`LEAN_PELVIS`] of its standing height or more, the torso
+    /// within [`LEAN_MOST`] degrees of upright and the feet between them within [`LEAN_FEET`] units
+    /// of the floor (`floor`, game units): a body thrown back against a hitching rail, propped on
+    /// its bar standing (Patrick's 18:52 clip).
+    pub(crate) fn leaning(&self, standing: f32, floor: f32) -> bool {
+        self.pelvis_up >= LEAN_PELVIS * standing
+            && self.lean <= LEAN_MOST
+            && self.feet[2] * UNITS - floor <= LEAN_FEET
+    }
+
     /// Down: the pelvis under 55% of its standing height, or the torso more than 60 degrees from
     /// upright (fallen over, lying, seated on the ground).
     pub(crate) fn downed(&self, standing: f32) -> bool {
@@ -2330,6 +2345,23 @@ pub(crate) fn frame_for(
              (never dropped from standing)"
         ));
     }
+    // A rise beginning from a body leaning against something (propped on a rail's bar, its feet
+    // on the ground) stands from there on New Physics' standing balance: its rise from the
+    // ground first sat it down against the bar, its pelvis slipping under it and its torso
+    // folded back over it (CI's `rail-amr` and `rail-lying`: given up, down again of its own).
+    if d.own == Own::Down
+        && np.rise
+        && np.down.is_some()
+        && pose.leaning(d.standing, floor)
+        && pose.speed < UP_HELD
+    {
+        np.stand_now(anim);
+        note_event(format!(
+            "{}: leaning, not lying, as its rise begins: stood from there on New Physics' \
+             standing balance (never sat down under what it leans on)",
+            said("leaning", &pose, d)
+        ));
+    }
     let (next, change) = next_own(
         d.own,
         np.down.is_some(),
@@ -2980,6 +3012,30 @@ mod tests {
         assert!(!p(47.0, 5.0).upright(67.0) && !p(47.0, 5.0).downed(67.0));
         assert!(!p(64.0, 30.0).upright(67.0) && !p(64.0, 30.0).downed(67.0));
         assert!(p(20.0, 80.0).downed(67.0) && !p(20.0, 80.0).upright(67.0));
+    }
+
+    /// Leaning, not lying: propped on a rail's bar standing (the CI's `rail-amr`: the pelvis 54 of
+    /// 68 units, the torso 28 degrees back, the feet on the floor); never a body seated, lying or
+    /// draped over the bar with its feet off the ground.
+    #[test]
+    fn leaning_is_propped_standing_on_its_feet() {
+        let p = |up: f32, lean: f32, feet: f32| Posture {
+            pelvis_up: up,
+            lean,
+            speed: 0.0,
+            outside: 0.0,
+            com: [0.0; 3],
+            v: [0.0; 3],
+            feet: [0.0, 0.0, feet / UNITS],
+        };
+        assert!(p(54.0, 28.0, 8.0).leaning(68.0, 0.0));
+        assert!(p(54.0, 28.0, 108.0).leaning(68.0, 100.0));
+        assert!(!p(20.0, 28.0, 8.0).leaning(68.0, 0.0), "seated");
+        assert!(!p(54.0, 70.0, 8.0).leaning(68.0, 0.0), "bent over");
+        assert!(
+            !p(71.0, 39.0, 40.0).leaning(68.0, 0.0),
+            "the feet off the ground"
+        );
     }
 
     /// A refused body is taken again from New Physics' pose at once, RETAKES times; then New

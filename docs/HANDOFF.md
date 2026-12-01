@@ -7,6 +7,42 @@ machinery runs.
 
 ## Resume here
 
+### Claude, 2026-12-01 (Patrick's 18:52 clip on a375261: the hitching rail blows the pose up)
+
+**Status: see the commit.** Root cause: a wall or box New Physics found by its casts was taken as
+solid down to the ground, in New Physics' own boxes and in the world given Delirium. Thrown back
+under the rail's bar, the body lay inside a solid that is not there (471 kN on it, the pose torn
+apart, the body under the floor, later stood with the bar through it). Now:
+- A wall's face met 20 units or more over the ground is looked under (a ray at a shin's height),
+  and its underside cast up: `Edge.bottom` (ragdoll-core), the boxes end there, Delirium's faces
+  end there (`delirium-bridge::world`), and a body under it is not held by its wall.
+- Never under the floor: a Delirium pose with its pelvis more than 12 units under the ground under
+  it (`delirium_np::sunk`, which ignores a surface overhead with room between) is refused like a
+  pose that jumped; a body Delirium has had, 20 units under or 300 from its actor, is rebuilt on its
+  animation where the actor stands and knocked down, Delirium taking it again (at most every 2 s).
+- Never New Physics' own rise after Delirium gives up: kept by New Physics after the retakes,
+  Delirium takes it again from New Physics' pose; the check "Delirium keeps the body".
+- A heavy hit (past the knockdown threshold) on a body down or rising, on Delirium or on New
+  Physics' own, knocks it down afresh and starts its 3 s settle again (`Np::knock_down`).
+- The rise looks for room first (over the pelvis and chest, and beside the body up to a standing
+  chest) and slides out the shortest way to it, at most 2 s; the check "never up through the
+  world" (rising or standing with the world through the torso).
+- Thrown back against the rail, the body lies propped on the bar standing (the pelvis 54 of 68
+  units, the torso 28 degrees back, its feet on the floor). New Physics' rise from there first sat
+  it down against the bar, the pelvis slipping under it and the torso folding back over it (given
+  up, down again of its own, a head under the ground: CI's `rail-amr` at exact 120 Hz steps).
+  Leaning, not lying (`Posture::leaning`: the pelvis at 75%, the torso within 40 degrees, the feet
+  on the floor) as its rise begins, it stands from there on New Physics' standing balance. The rise
+  checks count a body downed and not upright as down (propped on the bar it is never under 55%).
+- New self-test scenarios `rail-amr` (an AMR round with the rail behind it) and `rail-lying` (an
+  AMR round on it lying by the rail), in the game's self-test and the CI's synthetic replay; the
+  CI's railing is a bar 0.75 to 1.0 m up on two posts. New check "each rise stands within 5 s"
+  (PC only: the stand-in's rise is New Physics' pose followed).
+- Not done: the leg kicking up at the knockdown (seen only in the video; nothing in the log), and a
+  cap on hand forces (the rise sets Delirium's parts on New Physics' pose; there is no hand force
+  to cap, the slide and room checks keep the hands off the bar instead).
+- **Next action:** Patrick's self-test on the PC (`rail-amr`, `rail-lying`) and a clip at the rail.
+
 ### Claude, 2026-11-29 (Patrick's 12:13 clips on 502e996: stuck contorting after a hand-back, a weak Anti-Materiel Rifle)
 
 **Status: see the commit.** Causes from the log and the code, each with a test that runs the real
