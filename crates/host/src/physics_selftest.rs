@@ -707,12 +707,25 @@ fn observe(e: &mut Engine, run: &mut Run, dt: f32) {
     // over the pelvis' floor, a railing's or a table's top beside the target was taken for the
     // ground under a foot ("21 to 29 units under the ground", always a foot, Patrick's PC run on
     // 5f52c0e).
+    // A surface over a body with room between (a cast up from the body meets its underside: a
+    // hand under the hitching rail's bar) is not its ground: the ground below it is (Patrick's
+    // 18:52 clip: lying under the rail).
     let ground_under = drawn
         .iter()
         .map(|b| {
-            ground(e, [b.1[0], b.1[1]], b.1[2] + GROUND_OVER - 70.0)
+            let g = ground(e, [b.1[0], b.1[1]], b.1[2] + GROUND_OVER - 70.0)
                 .filter(|&z| z <= b.1[2] + GROUND_OVER)
-                .unwrap_or(floor)
+                .unwrap_or(floor);
+            if g > b.1[2]
+                && crate::active_ragdoll::cast_world(e, b.1, [0.0, 0.0, 1.0], g - b.1[2] + 1.0)
+                    .is_some_and(|hit| hit[2] < g - 1.0)
+            {
+                ground(e, [b.1[0], b.1[1]], b.1[2] - 70.0)
+                    .filter(|&z| z <= b.1[2] + 1.0)
+                    .unwrap_or(floor)
+            } else {
+                g
+            }
         })
         .collect();
     let through = torso_crossed(e, &drawn);

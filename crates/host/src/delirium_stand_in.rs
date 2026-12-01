@@ -76,6 +76,8 @@ const RADIUS: f32 = 0.06;
 const WALL_DEPTH: f32 = 0.4;
 /// How fast a limp body comes down onto the ground under it (m/s).
 const SETTLE: f32 = 1.5;
+/// A surface this far over a part (m) still counts as its ground (a part sunk a little into it).
+const UNDER_TOLERANCE: f32 = 0.15;
 
 enum State {
     Standing,
@@ -118,9 +120,12 @@ const ARM_SWING: f32 = 1.4;
 const ARM_RATE: f32 = 2.5;
 
 impl StandIn {
-    /// The ground's height under `p` (the highest triangle facing up there).
+    /// The ground's height under `p`: the highest triangle facing up there at or below it (a
+    /// rail's bar over a part lying under it is not its ground), else the lowest over it (a part
+    /// sunk under the floor is brought back onto it).
     fn ground(&self, p: Vec3) -> Option<f32> {
-        let mut best: Option<f32> = None;
+        let mut below: Option<f32> = None;
+        let mut above: Option<f32> = None;
         for [a, b, c] in &self.triangles {
             let (v0, v1, v2) = (*b - *a, *c - *a, p - *a);
             let d = v0.x * v1.y - v1.x * v0.y;
@@ -131,10 +136,14 @@ impl StandIn {
             let v = (v0.x * v2.y - v2.x * v0.y) / d;
             if u >= -1e-4 && v >= -1e-4 && u + v <= 1.0 + 1e-4 {
                 let z = a.z + u * v0.z + v * v1.z;
-                best = Some(best.map_or(z, |h: f32| h.max(z)));
+                if z <= p.z + UNDER_TOLERANCE {
+                    below = Some(below.map_or(z, |h: f32| h.max(z)));
+                } else {
+                    above = Some(above.map_or(z, |h: f32| h.min(z)));
+                }
             }
         }
-        best
+        below.or(above)
     }
 
     /// The whole pose lifted so no part is under the ground; lying limp (no muscles on it), let

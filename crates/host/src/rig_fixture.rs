@@ -196,8 +196,14 @@ pub fn floor_at(at: V3) -> Option<f32> {
         w.borrow().as_ref().and_then(|boxes| {
             boxes
                 .iter()
+                // A box the point is in or over; one wholly over it (a rail's bar over a hand
+                // lying under it) is not its ground.
                 .filter(|(lo, hi)| {
-                    at[0] >= lo[0] && at[0] <= hi[0] && at[1] >= lo[1] && at[1] <= hi[1]
+                    at[0] >= lo[0]
+                        && at[0] <= hi[0]
+                        && at[1] >= lo[1]
+                        && at[1] <= hi[1]
+                        && at[2] >= lo[2] - 1.0
                 })
                 .map(|(_, hi)| hi[2])
                 .filter(|&z| z <= from)
