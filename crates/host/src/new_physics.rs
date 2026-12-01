@@ -208,7 +208,15 @@ struct NpActor {
     /// top, metres, infinite: none; how far behind the face its top reaches and along the face
     /// each way from the hit, metres, [`top_extent`]): kept while the body stays within
     /// [`WALL_KEEP`] of it.
-    walls: Vec<Vec<(ragdoll_core::np_body::Plane, V3, f32, (f32, f32, f32))>>,
+    walls: Vec<
+        Vec<(
+            ragdoll_core::np_body::Plane,
+            V3,
+            f32,
+            (f32, f32, f32),
+            Option<f32>,
+        )>,
+    >,
     /// The steps' edges the ground's casts found (world, metres; found again when the ground is
     /// cast again).
     step_edges: Vec<ragdoll_core::np_body::Edge>,
@@ -1456,15 +1464,59 @@ pub fn apply(e: &mut Engine) {
         np.weapon_side = crate::active_ragdoll::weapon_drawn(e, a.actor).then_some(1);
         let velocities: Vec<V3> = np.states.iter().map(|s| s.v).collect();
         find_walls(e, &mut a.walls, &pose, &velocities, dt);
+        // A body under a wall's bottom (lying under a rail's bar) is not held by it.
+        let k = ragdoll_core::np_body::UNITS;
+        let over_bottom: Vec<Vec<bool>> = a
+            .walls
+            .iter()
+            .enumerate()
+            .map(|(b, ws)| {
+                let low = pose.get(b).map_or(f32::INFINITY, |(r, t)| {
+                    let def = &model().bodies[b];
+                    add(*t, apply_m(r, scale(def.com, k)))[2] / k + def.radius
+                });
+                ws.iter()
+                    .map(|w| w.4.map_or(true, |bt| low >= bt))
+                    .collect()
+            })
+            .collect();
+        let held =
+            |b: usize, i: usize| over_bottom.get(b).and_then(|o| o.get(i)).copied() != Some(false);
         np.body_walls = a
             .walls
             .iter()
-            .map(|ws| ws.iter().map(|w| w.0).collect())
+            .enumerate()
+            .map(|(b, ws)| {
+                ws.iter()
+                    .enumerate()
+                    .filter(|(i, _)| held(b, *i))
+                    .map(|(_, w)| w.0)
+                    .collect()
+            })
             .collect();
         np.body_wall_tops = a
             .walls
             .iter()
-            .map(|ws| ws.iter().map(|w| w.2).collect())
+            .enumerate()
+            .map(|(b, ws)| {
+                ws.iter()
+                    .enumerate()
+                    .filter(|(i, _)| held(b, *i))
+                    .map(|(_, w)| w.2)
+                    .collect()
+            })
+            .collect();
+        np.body_wall_bottoms = a
+            .walls
+            .iter()
+            .enumerate()
+            .map(|(b, ws)| {
+                ws.iter()
+                    .enumerate()
+                    .filter(|(i, _)| held(b, *i))
+                    .map(|(_, w)| w.4.unwrap_or(f32::NEG_INFINITY))
+                    .collect()
+            })
             .collect();
         // The edges: the ground's, and the top edge of every step's face a wall cast found (a step
         // the ground's casts never reached across: a toe swung into a slab's corner, 2.4 units);
@@ -1489,7 +1541,7 @@ pub fn apply(e: &mut Engine) {
             centres.iter().any(|c| box_distance(*c, bx) * k <= BOX_KEEP)
                 || box_distance(actor_at, bx) * k <= BOX_KEEP + capsule
         });
-        for (plane, hit, top, (depth, ahead, behind)) in a.walls.iter().flatten() {
+        for (plane, hit, top, (depth, ahead, behind), bottom) in a.walls.iter().flatten() {
             if !top.is_finite() {
                 continue;
             }
@@ -1497,7 +1549,8 @@ pub fn apply(e: &mut Engine) {
                 continue;
             };
             let dir = [-up[1], up[0], 0.0];
-            if let Some(bx) = box_of(plane, *hit, *top, (*depth, *ahead, *behind)) {
+            if let Some(mut bx) = box_of(plane, *hit, *top, (*depth, *ahead, *behind)) {
+                bx.bottom = *bottom;
                 add_box(&mut a.boxes, bx);
                 continue;
             }
@@ -1507,6 +1560,7 @@ pub fn apply(e: &mut Engine) {
                 reach: EDGE_REACH / k,
                 up,
                 top: 0.0,
+                bottom: *bottom,
             };
             if !np.edges.iter().any(|ed| same_line(&edge, ed)) {
                 np.edges.push(edge);
@@ -1522,9 +1576,7 @@ pub fn apply(e: &mut Engine) {
         if a.dl.had && a.handing.is_none() && a.rescue_wait <= 0.0 && !is_dead(e, a.actor) {
             let pelvis = a.drawn.get(model().root).map(|b| b.1);
             let broken = pelvis.and_then(|p| {
-                let top = p[2].max(reference[2]);
-                let ground = crate::active_ragdoll::floor_under(e, [p[0], p[1], top]).unwrap_or(floor);
-                let under = ground - p[2];
+                let under = crate::delirium_np::sunk(e, p).unwrap_or(0.0);
                 let far = length([p[0] - reference[0], p[1] - reference[1], 0.0]);
                 if under > RESCUE_UNDER {
                     Some(format!("the pelvis {under:.0} units under the ground"))
@@ -2387,6 +2439,7 @@ fn step_edges(e: &mut Engine, found: &[V3], other: &[bool]) -> Vec<ragdoll_core:
                 reach: EDGE_REACH / k,
                 up,
                 top: 0.0,
+                bottom: None,
             };
             // One edge already through here (the same line) is not found twice.
             let same = edges.iter().any(|ed| {
@@ -2541,7 +2594,15 @@ const WALL_WALKABLE: f32 = 0.64;
 /// those it moved away from dropped.
 fn find_walls(
     e: &mut Engine,
-    walls: &mut Vec<Vec<(ragdoll_core::np_body::Plane, V3, f32, (f32, f32, f32))>>,
+    walls: &mut Vec<
+        Vec<(
+            ragdoll_core::np_body::Plane,
+            V3,
+            f32,
+            (f32, f32, f32),
+            Option<f32>,
+        )>,
+    >,
     pose: &[(M3, V3)],
     velocities: &[V3],
     dt: f32,
@@ -2570,7 +2631,7 @@ fn find_walls(
             let gap = ragdoll_core::flinch::dot(sub(scale(centre, 1.0 / k), w.0.p), w.0.n) * k;
             let range = gap.max(0.0) + def.radius * k + 4.0;
             if let Some(hit) = crate::active_ragdoll::cast_world(e, centre, dir, range) {
-                kept.push((w.0, hit, w.2, w.3));
+                kept.push((w.0, hit, w.2, w.3, w.4));
             }
         }
         walls[b] = kept;
@@ -2614,6 +2675,13 @@ fn find_walls(
 
 /// How far under a body's centre (a share of its radius) its second motion cast goes.
 const WALL_LOW: f32 = 0.8;
+
+/// A face met this far over the ground (game units) or more is looked under ([`cast_wall`]): a ray
+/// at [`WALL_PROBE_LOW`] over the ground passing [`WALL_OPEN_PAST`] beyond where the face is finds
+/// open space under it.
+const WALL_OPEN_UNDER: f32 = 20.0;
+const WALL_PROBE_LOW: f32 = 6.0;
+const WALL_OPEN_PAST: f32 = 12.0;
 
 /// A face with ground on top of it within this above where the cast met it (game units) is a
 /// step's, its top found this far behind the face.
@@ -2667,6 +2735,7 @@ fn box_of(
         reach: 0.5 * (ahead + behind),
         up,
         top: depth,
+        bottom: None,
     })
 }
 
@@ -2716,8 +2785,9 @@ fn boxes_near(
         }
         let mut found = Vec::new();
         cast_wall(e, &mut found, from, d, range);
-        for (plane, hit, top, extent) in found {
-            if let Some(bx) = box_of(&plane, hit, top, extent) {
+        for (plane, hit, top, extent, bottom) in found {
+            if let Some(mut bx) = box_of(&plane, hit, top, extent) {
+                bx.bottom = bottom;
                 add_box(boxes, bx);
             }
         }
@@ -2789,7 +2859,13 @@ fn top_extent(e: &mut Engine, hit: V3, n: V3, top: f32, along: V3) -> (f32, f32,
 /// body could stand on it (the floors have those) or it is one kept already.
 fn cast_wall(
     e: &mut Engine,
-    walls: &mut Vec<(ragdoll_core::np_body::Plane, V3, f32, (f32, f32, f32))>,
+    walls: &mut Vec<(
+        ragdoll_core::np_body::Plane,
+        V3,
+        f32,
+        (f32, f32, f32),
+        Option<f32>,
+    )>,
     centre: V3,
     dir: V3,
     range: f32,
@@ -2906,7 +2982,32 @@ fn cast_wall(
         } else {
             (0.0, 0.0, 0.0)
         };
-        walls.push((plane, hit, top, extent));
+        // Where the face ends below: open space under it (a rail's bar) when a ray from the same
+        // place at a shin's height over the ground passes where the face is; its underside then
+        // cast up from under it (metres; none: down to the ground).
+        let flat = ragdoll_core::flinch::unit([dir[0], dir[1], 0.0]).unwrap_or(dir);
+        let to_face = ragdoll_core::flinch::dot(sub(hit, centre), flat);
+        let below = crate::active_ragdoll::floor_under(e, [centre[0], centre[1], hit[2]])
+            .filter(|g| hit[2] - g > WALL_OPEN_UNDER);
+        let bottom = below.and_then(|g| {
+            let low = [centre[0], centre[1], g + WALL_PROBE_LOW];
+            let open = crate::active_ragdoll::cast_world(e, low, flat, to_face + WALL_OPEN_PAST)
+                .map_or(true, |p| {
+                    ragdoll_core::flinch::dot(sub(p, low), flat) > to_face + 4.0
+                });
+            if !open {
+                return None;
+            }
+            let under = sub(hit, scale([n[0], n[1], 0.0], WALL_BEHIND));
+            crate::active_ragdoll::cast_world(
+                e,
+                [under[0], under[1], g + WALL_PROBE_LOW],
+                [0.0, 0.0, 1.0],
+                hit[2] - g,
+            )
+            .map(|u| u[2] / k)
+        });
+        walls.push((plane, hit, top, extent, bottom));
     }
 }
 
@@ -3796,8 +3897,20 @@ fn downed(e: &mut Engine, a: &mut NpActor, dt: f32) -> bool {
     // A rise about to begin under something (a rail's bar, a table): the body slides out from
     // under it first, the shortest way to room over its pelvis and chest, for at most
     // [`SLIDE_MOST`]; risen under it, Patrick's 18:52 clip stood with the bar through its middle.
-    let choice = if choice == "stand" && !np.rise && a.slide_for < SLIDE_MOST {
-        match way_out(e, &a.drawn, reading.stand_height * ragdoll_core::np_body::UNITS) {
+    let choice = if choice == "stand"
+        && !np.rise
+        && a.choice == "slide"
+        && a.slide_kick > 0.0
+        && a.slide_for < SLIDE_MOST
+    {
+        // Sliding: the way out looked for again at the next push.
+        "slide"
+    } else if choice == "stand" && !np.rise && a.slide_for < SLIDE_MOST {
+        match way_out(
+            e,
+            &a.drawn,
+            reading.stand_height * ragdoll_core::np_body::UNITS,
+        ) {
             Some(Some(dir)) => {
                 if a.choice != "slide" {
                     a.slide_kick = 0.0;
@@ -3821,6 +3934,9 @@ fn downed(e: &mut Engine, a: &mut NpActor, dt: f32) -> bool {
                 }
             }
             None => {
+                if a.slide_kick <= 0.0 {
+                    a.slide_kick = SLIDE_KICK_EVERY;
+                }
                 let by = scale(a.slide_dir, SLIDE_SPEED * dt);
                 for st in np.states.iter_mut() {
                     st.x = add(st.x, by);
@@ -3873,10 +3989,11 @@ pub const SLIDE_KICK: f32 = 0.7;
 pub const SLIDE_KICK_EVERY: f32 = 0.2;
 pub const SLIDE_SPEED: f32 = 0.4;
 
-/// Whether a body lying as `drawn` (game units) has room over it to rise (`stand`: its pelvis's
-/// standing height, game units): none if it has, else the shortest way out (flat, unit) to room
-/// over its pelvis and chest within [`WAY_OUT_MOST`] (`Some(None)`: blocked, no way out found: it
-/// rises all the same).
+/// Whether a body lying as `drawn` (game units) has room to rise (`stand`: its pelvis's standing
+/// height, game units): nothing over its pelvis and chest up to a standing head, nothing within
+/// [`ROOM_AROUND`] beside them. None if it has, else the way out (flat, unit): under something, the
+/// shortest way to room over them within [`WAY_OUT_MOST`]; only beside something, away from it
+/// (`Some(None)`: no way out found: it rises all the same).
 fn way_out(e: &mut Engine, drawn: &[(M3, V3)], stand: f32) -> Option<Option<V3>> {
     let m = model();
     let pelvis = drawn.get(m.root)?.1;
@@ -3885,7 +4002,7 @@ fn way_out(e: &mut Engine, drawn: &[(M3, V3)], stand: f32) -> Option<Option<V3>>
         .unwrap_or(pelvis[2] - 10.0);
     // Room over a point: nothing from a hand over the ground to a standing head's height.
     let tall = stand * HEAD_OVER_PELVIS;
-    let mut room = |e: &mut Engine, at: V3| {
+    let over = |e: &mut Engine, at: V3| {
         crate::active_ragdoll::cast_world(
             e,
             [at[0], at[1], ground + ROOM_FROM],
@@ -3894,20 +4011,48 @@ fn way_out(e: &mut Engine, drawn: &[(M3, V3)], stand: f32) -> Option<Option<V3>>
         )
         .is_none()
     };
-    if room(e, pelvis) && room(e, chest) {
+    // Room beside a point: what is within [`ROOM_AROUND`] of it, flat, at a crouch's heights,
+    // as a push away from it (none: room).
+    let beside = |e: &mut Engine, at: V3| {
+        let mut push = [0.0f32; 3];
+        for z in ROOM_HEIGHTS {
+            for k in 0..8 {
+                let a = k as f32 * std::f32::consts::FRAC_PI_4;
+                let dir = [a.cos(), a.sin(), 0.0];
+                if let Some(hit) = crate::active_ragdoll::cast_world(
+                    e,
+                    [at[0], at[1], ground + z],
+                    dir,
+                    ROOM_AROUND,
+                ) {
+                    let d = length([hit[0] - at[0], hit[1] - at[1], 0.0]);
+                    push = add(push, scale(dir, -(ROOM_AROUND - d).max(1.0)));
+                }
+            }
+        }
+        ragdoll_core::flinch::unit(push)
+    };
+    let (over_p, over_c) = (over(e, pelvis), over(e, chest));
+    let side = beside(e, pelvis).or_else(|| beside(e, chest));
+    if over_p && over_c && side.is_none() {
         return None;
     }
+    // Only beside something: away from it.
+    if over_p && over_c {
+        return Some(side);
+    }
+    // Under something: the shortest way to room over the pelvis and the chest.
     for reach in [20.0f32, 40.0, WAY_OUT_MOST] {
         for k in 0..8 {
             let a = k as f32 * std::f32::consts::FRAC_PI_4;
             let dir = [a.cos(), a.sin(), 0.0];
             let off = scale(dir, reach);
-            if room(e, add(pelvis, off)) && room(e, add(chest, off)) {
+            if over(e, add(pelvis, off)) && over(e, add(chest, off)) {
                 return Some(Some(dir));
             }
         }
     }
-    Some(None)
+    Some(side)
 }
 
 /// [`way_out`]'s figures: a standing head over the ground (share of the pelvis's standing
@@ -3916,6 +4061,12 @@ fn way_out(e: &mut Engine, drawn: &[(M3, V3)], stand: f32) -> Option<Option<V3>>
 const HEAD_OVER_PELVIS: f32 = 1.85;
 const ROOM_FROM: f32 = 8.0;
 const WAY_OUT_MOST: f32 = 60.0;
+/// Room beside a body for its rise (game units, flat), and the heights over its ground it is
+/// looked for at (a lying body's, a crouch's, a standing pelvis's and chest's): lying just behind
+/// the hitching rail's bar, its legs under it, the rise stood it with its thighs through the bar,
+/// took 6 s and its balance could not stand it there (the CI's rail).
+const ROOM_AROUND: f32 = 20.0;
+const ROOM_HEIGHTS: [f32; 4] = [15.0, 40.0, 60.0, 85.0];
 
 /// A reaction's summary when New Physics lets go of an actor.
 /// Stood, or stepped N (the catching steps since the open hit).

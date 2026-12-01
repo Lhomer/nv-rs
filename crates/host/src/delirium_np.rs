@@ -131,7 +131,7 @@ pub(crate) fn bodies_from_parts(rig: &Rig, parts: &[Transform], origin: V3) -> V
 /// units): each body's floor and walls as squares where they were met, the step edges and crates.
 pub(crate) fn world_mesh(
     (floors, ground): (&[Plane], Option<&delirium_bridge::world::Mesh>),
-    (walls, tops): (&[Vec<Plane>], &[Vec<f32>]),
+    (walls, tops, bottoms): (&[Vec<Plane>], &[Vec<f32>], &[Vec<f32>]),
     edges: &[Edge],
     centres: &[V3],
     floor: f32,
@@ -181,13 +181,20 @@ pub(crate) fn world_mesh(
                 .copied()
                 .filter(|t| t.is_finite())
                 .map_or(f32::INFINITY, |t| t - o[2]);
-            m.add(&wall(&pl, c, 0.75, top));
+            let bottom = bottoms
+                .get(b)
+                .and_then(|t| t.get(k))
+                .copied()
+                .filter(|t| t.is_finite())
+                .map_or(f32::NEG_INFINITY, |t| t - o[2]);
+            m.add(&wall(&pl, c, 0.75, (top, bottom)));
         }
     }
     for ed in edges {
         m.add(&edge(
             &Edge {
                 p: local(ed.p),
+                bottom: ed.bottom.map(|b| b - o[2]),
                 ..*ed
             },
             floor - o[2],
@@ -562,12 +569,17 @@ pub(crate) const POSE_JUMP: f32 = 25.0;
 /// Physics was left with it there (Patrick's 18:52 clip).
 pub(crate) const UNDER_GROUND: f32 = 12.0;
 
-/// Why `drawn`'s pelvis is wrong against the ground at `ground` (game units): more than
-/// [`UNDER_GROUND`] under it.
-pub(crate) fn under_ground(drawn: &[(M3, V3)], ground: f32) -> Option<String> {
-    let pelvis = drawn.get(crate::new_physics::model().root)?.1;
-    let under = ground - pelvis[2];
-    (under > UNDER_GROUND).then(|| format!("the pelvis {under:.0} units under the ground"))
+/// How far `at` (game units) is sunk under the ground: the ground the game's collision has over
+/// it (cast down from over it), unless a cast up from it meets something first (it lies under a
+/// rail's bar or a table, not in the ground). None when it is not under the ground at all.
+pub(crate) fn sunk(e: &mut engine::prelude::Engine, at: V3) -> Option<f32> {
+    let g = crate::active_ragdoll::floor_under(e, at)?;
+    if g <= at[2] {
+        return None;
+    }
+    let overhang = crate::active_ragdoll::cast_world(e, at, [0.0, 0.0, 1.0], g - at[2] + 1.0)
+        .is_some_and(|hit| hit[2] < g - 1.0);
+    (!overhang).then_some(g - at[2])
 }
 
 /// What is drawn of a body Delirium has had turns each joint at most this fast (rad/s) and moves
@@ -743,6 +755,10 @@ pub(crate) enum Change {
 /// Still enough to hand back (m/s, the centre of mass), for [`UP_STILL_FOR`] seconds.
 pub(crate) const UP_STILL: f32 = 0.15;
 pub(crate) const UP_STILL_FOR: f32 = 0.3;
+/// Rising and upright when New Physics gives its rise up, moving under this (m/s): stood, its
+/// standing balance has it (Patrick's 18:52 clip's rail: upright at 0.22 m/s by the rail's post,
+/// dropped back down and its rise begun again).
+pub(crate) const UP_HELD: f32 = 0.5;
 /// The longest Delirium's body may take to come upright after New Physics stood (s).
 pub(crate) const UP_MOST: f32 = 3.0;
 
@@ -1924,6 +1940,12 @@ pub(crate) fn frame_for(
                     if let Err(why) = toppled(id, d, slot.pain, topple) {
                         failed = Some(why);
                     }
+                    // Down already (lying, settling): knocked down afresh, its settle from the
+                    // start (Patrick's 18:52 clip: an Anti-Materiel Rifle round on the body as it
+                    // lay kept its settle's clock and its rise came at once).
+                    if d.own == Own::Down && np.down.is_some() {
+                        np.knock_down("knocked down again as it lay");
+                    }
                 }
                 // Under the threshold Delirium's shot task is told the actor is unhurt (its own
                 // stagger, never its fall); past it, that little is left (its shot task's fall: told
@@ -2028,8 +2050,6 @@ pub(crate) fn frame_for(
     } else {
         &np.floors
     };
-    // Kept for the pose's check against the ground once the frame is stepped.
-    let floor_planes: Vec<Plane> = floors.to_vec();
     // The ground as the game's collision has it, cast as one height field around the pelvis (cast
     // again as the body moves on): Patrick's 15:30 clip, heels sinking into uneven ground and a
     // leg into a rock step, each body's floor a square of its own at its own height.
@@ -2051,7 +2071,7 @@ pub(crate) fn frame_for(
     }
     let mesh = world_mesh(
         (floors, d.ground.as_ref().map(|g| &g.1)),
-        (&np.body_walls, &np.body_wall_tops),
+        (&np.body_walls, &np.body_wall_tops, &np.body_wall_bottoms),
         &np.edges,
         &centres,
         floor / UNITS,
@@ -2161,12 +2181,12 @@ pub(crate) fn frame_for(
     // Never a body flung away. A jump of a frame or two is held at the last right pose (Patrick's
     // 15:30 log: one knee's 30-unit frame refused the body mid-stagger, and the new agent made
     // from that pose went over like a board); only one that goes on refuses it.
-    let ground = drawn
-        .get(m.root)
-        .map(|p| floor_guess(&floor_planes, [p.1[0], p.1[1]], floor));
-    if let Some(why) = pose_wrong(&drawn, &d.last, d.origin, dt)
-        .or_else(|| ground.and_then(|g| under_ground(&drawn, g)))
-    {
+    let sunk_by = drawn.get(m.root).and_then(|p| sunk(e, p.1));
+    if let Some(why) = pose_wrong(&drawn, &d.last, d.origin, dt).or_else(|| {
+        sunk_by
+            .filter(|&u| u > UNDER_GROUND)
+            .map(|u| format!("the pelvis {u:.0} units under the ground"))
+    }) {
         if d.glitch < GLITCHES && !d.last.is_empty() {
             d.glitch += 1;
             note_event(format!(
@@ -2302,7 +2322,7 @@ pub(crate) fn frame_for(
         && !np.rise
         && np.down.is_some()
         && pose.upright(d.standing)
-        && pose.speed < UP_STILL
+        && pose.speed < UP_HELD
     {
         np.stand_now(anim);
         note_event(format!(
@@ -3485,7 +3505,7 @@ mod tests {
         }];
         let m = world_mesh(
             (&floors, None),
-            (&[], &[]),
+            (&[], &[], &[]),
             &[],
             &[[700.0, -140.0, 100.0]],
             1.0,
@@ -3497,7 +3517,7 @@ mod tests {
             "{:?}",
             m.positions
         );
-        let m = world_mesh((&[], None), (&[], &[]), &[], &[], 1.0, origin);
+        let m = world_mesh((&[], None), (&[], &[], &[]), &[], &[], 1.0, origin);
         assert!(m.positions.iter().all(|p| p[2].abs() < 1e-4));
         assert_eq!(m.triangles.len(), 2);
     }
@@ -3516,8 +3536,16 @@ mod tests {
             n: [0.0, 1.0, 0.0],
         }]];
         let tops = vec![vec![1.0]];
-        let mesh =
-            |centre: V3| world_mesh((&[], None), (&walls, &tops), &[], &[centre], 0.0, origin);
+        let mesh = |centre: V3| {
+            world_mesh(
+                (&[], None),
+                (&walls, &tops, &[]),
+                &[],
+                &[centre],
+                0.0,
+                origin,
+            )
+        };
         // In front, its centre 0.6 m up: the face from 0.75 under the centre to the top only.
         let m = mesh([0.0, -0.8 * u, 0.6 * u]);
         let zs: Vec<f32> = m.positions.iter().map(|p| p[2]).collect();

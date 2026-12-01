@@ -107,21 +107,27 @@ pub fn plane(pl: &Plane, at: V3, half: f32) -> Mesh {
 /// its normal, cut off at its top (`top`, metres; infinite: none known): nothing of it over the
 /// wall's own top (a square reaching over a railing's or a low wall's top was a wall in the air
 /// a body coming down over it was shoved out of).
-pub fn wall(pl: &Plane, at: V3, half: f32, top: f32) -> Mesh {
+pub fn wall(pl: &Plane, at: V3, half: f32, (top, bottom): (f32, f32)) -> Mesh {
     let n = unit(pl.n);
     let c = sub(at, scale(n, dot(sub(at, pl.p), n)));
     let (u, v) = across(n);
-    // Up the face: from `half` under its centre to `half` over it, or to the top.
+    // Up the face: from `half` under its centre (or its bottom: a rail's bar has open space under
+    // it) to `half` over it, or to the top.
     let up = if v[2] > 0.05 && top.is_finite() {
         ((top - c[2]) / v[2]).min(half)
     } else {
         half
     };
+    let down = if v[2] > 0.05 && bottom.is_finite() {
+        ((c[2] - bottom) / v[2]).min(half)
+    } else {
+        half
+    };
     let mut m = Mesh::default();
-    if up <= -half {
+    if up <= -down {
         return m;
     }
-    let (u, below, over) = (scale(u, half), scale(v, -half), scale(v, up));
+    let (u, below, over) = (scale(u, half), scale(v, -down), scale(v, up));
     m.quad([
         add(sub(c, u), below),
         add(add(c, u), below),
@@ -139,6 +145,8 @@ pub fn edge(ed: &Edge, floor: f32, step_top: f32) -> Mesh {
     let dir = unit([ed.dir[0], ed.dir[1], 0.0]);
     let up = unit([ed.up[0], ed.up[1], 0.0]);
     let h = ed.p[2];
+    // Its sides down to the floor, or to its underside (a rail's bar has open space under it).
+    let floor = ed.bottom.map_or(floor, |b| b.max(floor));
     if h <= floor {
         return m;
     }
@@ -177,6 +185,15 @@ pub fn edge(ed: &Edge, floor: f32, step_top: f32) -> Mesh {
         side(b, c, dir);
         side(c, d, up);
         side(d, a, scale(dir, -1.0));
+    }
+    // A box with open space under it: its underside, facing down.
+    if ed.top > 0.0 && ed.bottom.is_some() {
+        let (a, b, c, d) = (below(a), below(b), below(c), below(d));
+        if dot(cross(sub(b, a), sub(d, a)), [0.0, 0.0, 1.0]) < 0.0 {
+            m.quad([a, b, c, d]);
+        } else {
+            m.quad([d, c, b, a]);
+        }
     }
     m
 }
@@ -269,6 +286,7 @@ mod tests {
             reach: 0.4,
             up: [0.0, 1.0, 0.0],
             top: 0.5,
+            bottom: None,
         };
         let m = edge(&ed, 0.0, 0.3);
         assert_eq!(m.triangles.len(), 10);
@@ -306,6 +324,7 @@ mod tests {
             reach: 1.0,
             up: [1.0, 0.0, 0.0],
             top: 0.0,
+            bottom: None,
         };
         let m = edge(&ed, 0.0, 0.3);
         assert_eq!(m.triangles.len(), 4);

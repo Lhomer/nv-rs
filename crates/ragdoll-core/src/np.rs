@@ -356,6 +356,10 @@ pub struct Np {
     pub body_walls: Vec<Vec<Plane>>,
     /// Each of [`Np::body_walls`]' tops (world, metres; infinite: none known).
     pub body_wall_tops: Vec<Vec<f32>>,
+    /// Each of [`Np::body_walls`]' bottoms (world, metres; minus infinity: down to the ground):
+    /// not New Physics' own (the host hands a body only the walls it is over the bottom of), the
+    /// faces Delirium's world is given end there (a rail's bar has open space under it).
+    pub body_wall_bottoms: Vec<Vec<f32>>,
     /// Each body's own floor (world, metres: the ground under it, a slope's; empty: the frame's
     /// flat floor).
     pub floors: Vec<Plane>,
@@ -553,6 +557,7 @@ impl Np {
             edges: Vec::new(),
             body_walls: Vec::new(),
             body_wall_tops: Vec::new(),
+            body_wall_bottoms: Vec::new(),
             weapon_side: None,
             firing: false,
             to_limits: false,
@@ -654,6 +659,7 @@ impl Np {
             .iter()
             .map(|ed| crate::np_body::Edge {
                 p: sub(ed.p, scale(self.origin, to_m)),
+                bottom: ed.bottom.map(|b| b - self.origin[2] * to_m),
                 ..*ed
             })
             .collect();

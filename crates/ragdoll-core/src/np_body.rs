@@ -246,6 +246,10 @@ pub struct Edge {
     /// sank 8.4 units into its top; held up there, a thigh no cast had found the face for went
     /// 11 units in under it).
     pub top: f32,
+    /// Where the face (and a box) ends below (world height, metres): none, down to the ground; a
+    /// rail's bar has open space under it (Patrick's 18:52 clip: a body thrown back under the
+    /// hitching rail was inside the solid the bar was taken for, its pose torn apart).
+    pub bottom: Option<f32>,
 }
 
 /// What a frame's step found.
@@ -1500,10 +1504,14 @@ fn box_side(c: V3, was: V3, ed: &Edge) -> Option<(V3, f32)> {
         return None;
     }
     let l = box_local(c, ed);
+    // Its underside under the top (metres, under 0; none: down to the ground).
+    let under = ed
+        .bottom
+        .map_or(f32::NEG_INFINITY, |b| (b - ed.p[2]).min(0.0));
     let q = [
         l[0].clamp(-ed.reach, ed.reach),
         l[1].clamp(0.0, ed.top),
-        l[2].min(0.0),
+        l[2].clamp(under, 0.0),
     ];
     let off = sub(l, q);
     let world = |v: V3| {
@@ -1523,6 +1531,7 @@ fn box_side(c: V3, was: V3, ed: &Edge) -> Option<(V3, f32)> {
         ([0.0, 1.0, 0.0], ed.top - l[1]),
         ([0.0, -1.0, 0.0], l[1]),
         ([0.0, 0.0, 1.0], -l[2]),
+        ([0.0, 0.0, -1.0], l[2] - under),
     ];
     let w = box_local(was, ed);
     let came = [
@@ -1531,6 +1540,7 @@ fn box_side(c: V3, was: V3, ed: &Edge) -> Option<(V3, f32)> {
         w[1] - ed.top,
         -w[1],
         w[2],
+        under - w[2],
     ];
     let pick = match came
         .iter()

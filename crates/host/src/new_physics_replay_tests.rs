@@ -114,7 +114,11 @@ fn obstacle_boxes(at: V3, away: [f32; 2], floor: f32) -> Vec<(V3, V3)> {
             let lo = [
                 cs.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min),
                 cs.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min),
-                if from > 0.0 { floor + from * u } else { floor - 20.0 },
+                if from > 0.0 {
+                    floor + from * u
+                } else {
+                    floor - 20.0
+                },
             ];
             let hi = [
                 cs.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max),

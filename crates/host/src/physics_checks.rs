@@ -718,7 +718,9 @@ pub fn judge(
         "each rise stands within 5 s",
         slow.is_none(),
         match slow {
-            Some((t0, Some(d))) => format!("a rise from {t0:.1} s stood after {d:.1} s (at most {RISE_MOST:.0})"),
+            Some((t0, Some(d))) => {
+                format!("a rise from {t0:.1} s stood after {d:.1} s (at most {RISE_MOST:.0})")
+            }
             Some((t0, None)) => format!("a rise from {t0:.1} s not standing {RISE_MOST:.0} s on"),
             None => format!("every rise stood within {RISE_MOST:.0} s"),
         },
@@ -756,8 +758,7 @@ pub fn judge(
     let through = frames
         .iter()
         .find(|f| {
-            let standing = !f.down
-                && stance(&f.drawn, f.floor).is_some_and(|(p, l)| upright(p, l));
+            let standing = !f.down && stance(&f.drawn, f.floor).is_some_and(|(p, l)| upright(p, l));
             f.through && !f.dead && (f.rising || standing)
         })
         .map(|f| f.t);
@@ -765,7 +766,9 @@ pub fn judge(
         "never up through the world",
         through.is_none(),
         match through {
-            Some(t) => format!("the world's collision through its torso at {t:.2} s, rising or standing"),
+            Some(t) => {
+                format!("the world's collision through its torso at {t:.2} s, rising or standing")
+            }
             None => "never rising or standing through the world".into(),
         },
         Where::Both,
