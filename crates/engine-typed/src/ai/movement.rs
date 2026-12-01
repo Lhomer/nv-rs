@@ -299,8 +299,21 @@ pub fn actor_move(e: &mut Engine, this: Ptr, delta: f32, movement: u32, flags: u
     if e.vcall(actor, 0x360, &[]).bool() {
         landing(e, actor, moved, damage);
     }
-    e.call(0x008a_7d50, &args![this, 1u32, 1u32]);
+    // nv-rs: lStewieAl's Tweaks' row S0410's `SkipTriggerPainSoundIfGodmodeAndPlayer` (the call at
+    // `0x8A6607`), as the translation has it.
+    if !leg_cripple_sound_silenced(e, actor) {
+        e.call(0x008a_7d50, &args![this, 1u32, 1u32]);
+    }
     moved
+}
+
+/// nv-rs: lStewieAl's Tweaks' row S0410 (`GodmodePreventsLegCrippleSound`): the actor is the player
+/// (`011dea3c`) in god mode (`011e07ba`) or demigod mode (`011e0898`), whose landing sound and pain
+/// are skipped (the translation's `actor_move` has the same).
+fn leg_cripple_sound_silenced(e: &mut Engine, actor: u32) -> bool {
+    e.stewie(engine_core::extend::stewie::GODMODE_NO_LEG_CRIPPLE_SOUND)
+        && actor == e.mem.u32(0x011d_ea3c)
+        && (e.mem.u8(0x011e_07ba) != 0 || e.mem.u8(0x011e_0898) != 0)
 }
 
 /// The fall damage: the power left in `ST0` times the multiplier (`FMUL dword`) at the running
@@ -336,7 +349,10 @@ fn landing(e: &mut Engine, actor: u32, moved: u32, damage: f32) {
         0x0041_8900,
         extra_data::access::sound_handle_copy(e, sound, found)
     );
-    e.call(0x00ad_8830, &args![sound, 0u32]);
+    // nv-rs: S0410's `PlaySoundIfNotGodmode` (the call at `0x8A655C`).
+    if !leg_cripple_sound_silenced(e, actor) {
+        e.call(0x00ad_8830, &args![sound, 0u32]);
+    }
     e.call(0x0062_96b0, &args![moved.wrapping_add(0x410), 0x80u32]);
     let share = damage * e.mem.f32(setting(LEG_DAMAGE_SHARE));
     for value in [0x1du32, 0x1e] {

@@ -128,6 +128,11 @@ const SET_DEACTIVATION_FLAGS: u32 = 0x00c9_0ed0;
 pub fn activate(e: &mut Engine, this: Ptr) {
     let me = this.addr();
     let island = e.mem.u32(me.wrapping_add(0xcc));
+    // nv-rs: lStewieAl's Tweaks' row S0199.04 (`MiscCrashFixes`, the jump at `0xC9C1DC` retargeted
+    // to the return): no simulation island, not activated, as the translation has it.
+    if island == 0 && e.stewie(engine_core::extend::stewie::HKP_ENTITY_NULL_ISLAND) {
+        return;
+    }
     if island != 0 && (e.mem.u8(island.wrapping_add(0x26)) >> 2) & 3 != 0 {
         return;
     }

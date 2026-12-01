@@ -67,6 +67,11 @@ pub fn child_has_active_particles(e: &mut Engine, this: Ptr) -> bool {
         let child = child_at(e, t, index);
         if child != 0 {
             let data = e.mem.u32(child + CHILD_DATA);
+            // nv-rs: lStewieAl's Tweaks' row S0037 (`fixNullParticleSystemsCrash`, `0xC5EBD9`): a
+            // child with no particle object is passed over, as the translation has it.
+            if data == 0 && e.stewie(engine_core::extend::stewie::PARTICLE_SYSTEM_NULL_DATA) {
+                continue;
+            }
             if crate::draw::shapes::vertex_count(e, data) > 0 {
                 return true;
             }

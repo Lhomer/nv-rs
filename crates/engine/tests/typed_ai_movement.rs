@@ -605,6 +605,11 @@ fn movement_actor_move_with_stewie_s0410() {
             true,
         );
         let w = world(e, case.word(0));
+        for page in [0x011d_e000, 0x011e_0000] {
+            if !e.mem.is_mapped(page) {
+                e.map(page, 0x1000);
+            }
+        }
         e.mem.set_u32(0x011d_ea3c, w.actor);
         e.mem.set_u8(0x011e_07ba, 1);
         vec![w.actor, case.word(1), 0x0bad_0010, case.word(2)]
