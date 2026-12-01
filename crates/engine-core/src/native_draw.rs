@@ -22,6 +22,24 @@
 //! textures and minimap). A scene drawn inside another pass (the water's reflections, a shadow map,
 //! the first person's menu scene) is that pass's; only the main thread opens a pass's section.
 //!
+//! Stage 3's PR 3.1 adds the image space (the scene's effects chain `00b55ac0` -> `00b97900`, HDR,
+//! bloom, the cinematic and damage looks, depth of field and its mask, and every effect drawn on its
+//! own through `00b97550`: the menus' background blur, the 3D menus' screen effect) and the 3D menus
+//! (the whole draw of one: its target and clear, its scene, its screen effect; the rendered menus
+//! with the Pip-Boy, the minigames, the HUD's 3D scene, the frame's rendered-menu passes).
+//!
+//! Stage 3's PR 3.2 adds the interface (`InterfaceManager::Render`: the HUD and the tile menus, the
+//! loading screen's and the start menu's, with the menu strips' clears and the device's reset after
+//! them), the movies (a movie frame's clear, scene and fixed-function screen draws, not its
+//! present) and the frame's own draws and calls between its passes (the sun's occlusion query after
+//! the world draw, the screen margins' scissor, the side bars' clears). After it the game's drawing makes no draw outside a section on the sections'
+//! thread; the platform layer's log names any caller that still does.
+//!
+//! Stage 4's PR 4.1 moves the first kinds of resources (DESIGN B.2, B.7): the game's shaders and
+//! vertex declarations are made for the renderer directly ([`create_shader`],
+//! [`create_declaration`]) and counted by the layer ([`add_ref`], [`release`]), not through the
+//! Direct3D 9 device or their own Direct3D 9 interface, which traps ([`Resources`]).
+//!
 //! Never with the kept draw records (`NV_DRAW_ITEMS` on or `check`) or the drawing thread
 //! (`NV_DRAW_THREAD`): both keep state of their own around the same calls. The platform layer also
 //! refuses a section (its `open` answers false) unless wgpu alone draws (not `NV_D3D9=real`, the
@@ -41,7 +59,8 @@ pub enum Pass {
     Half = 0,
     /// The shadow maps (`00b5b880`): each shadow light's depth map.
     ShadowMaps = 1,
-    /// The water (`004e1bc0`): the water groups' reflections and depth maps.
+    /// The water (`004e1bc0`): the water groups' reflections and depth maps; and (PR 3.2) the
+    /// frame's water pass after the first person (`00875e40`'s accumulator draw `00b65550`).
     Water = 2,
     /// The first person (`00875110`): the depth-only clear (or JIP's skipped point), the rendered
     /// menu's scene, the first-person node, the overlay.
@@ -49,11 +68,35 @@ pub enum Pass {
     /// An extra scene drawn outside the world draw (`00b6c0d0`): a 3D menu, the Pip-Boy's screen,
     /// the HUD's 3D scene, a cube map, the local map, JIP's rendered textures and minimap.
     Scene = 4,
+    /// The image space (`00b55ac0`: the scene's effects chain `00b97900` and the texture stages it
+    /// resets; `00b97550`: one effect drawn on its own, as the menus' background blur and the 3D
+    /// menus' screen effect are). Depth of field and its mask are effects of the chain.
+    ImageSpace = 5,
+    /// A 3D menu's whole draw: its target and clear, its scene (an extra scene inside it), its
+    /// screen effect (image space inside it). The rendered menus (`007fba00`: the Pip-Boy, the
+    /// terminals, the race menu's `007fe1f0`), the minigames, the HUD's 3D scene (`0077f0d0`) and
+    /// the frame's rendered-menu passes (`00875bf0`, `008761e0`).
+    Menu = 6,
+    /// The interface's draw (`InterfaceManager::Render`, `00713fb0`: the viewport and the menu
+    /// strips' clears, the menus' scenes (extra scenes inside it), the device's reset after them):
+    /// the HUD and the tile menus in a frame, the loading screen's and the start menu's. Its reset
+    /// ends the frame and presents it (`00b6b730`: the renderer's end of frame and display): a
+    /// boundary of the section (the packets before it go first); the present itself is stage 5's.
+    Interface = 7,
+    /// A movie's frame (`Movie::Update`, `00ec1060`: its clear, viewport and scene, the frame's
+    /// fixed-function screen draws `00ebff30`; not its present, which stays the device's).
+    Movie = 8,
+    /// The frame's own draws and calls between its passes: the sun's occlusion query (`006426a0`:
+    /// the world pass calls it after its halves; inside the first person it is that section's),
+    /// and in the world frame `00870bd0` the screen margins' scissor `00b4f540`, its end `00b540d0`
+    /// and the side bars' clears; and a render-target group's begin (`00b6b7d0`, its targets and
+    /// clear, from `00b6b890` / `00b6b8d0` and the local map; `00b6b840`) outside another pass.
+    Frame = 9,
 }
 
 impl Pass {
     /// How many kinds there are (the platform layer counts each).
-    pub const KINDS: usize = 5;
+    pub const KINDS: usize = 10;
 
     /// Its place in a table of [`Pass::KINDS`].
     #[inline]
@@ -64,7 +107,7 @@ impl Pass {
 
 // The last kind closes the tables (REVIEW-1282 nit 4): a kind added after it must move this line
 // and raise `KINDS`, or the platform layer's tables would be one short.
-const _: () = assert!(Pass::Scene as usize + 1 == Pass::KINDS);
+const _: () = assert!(Pass::Frame as usize + 1 == Pass::KINDS);
 
 /// The platform layer's side ([`install`]).
 pub struct Hooks {
@@ -90,6 +133,40 @@ pub struct Hooks {
     /// context in every part with the packets written, the objects' counts); a difference is
     /// counted and written to the log. The game goes on with what the taking function did.
     pub check: Direct,
+    /// The shaders and vertex declarations made for the renderer directly (stage 4, PR 4.1:
+    /// [`create_shader`], [`create_declaration`], [`add_ref`], [`release`]).
+    pub resources: Resources,
+}
+
+/// The platform layer's side of the resources the game makes natively (`measure\dx9-removal`
+/// DESIGN.md B.2 and B.7, stage 4, PR 4.1): the game's shaders and vertex declarations. With
+/// [`resources_on`], the game's code that made them through the Direct3D 9 device
+/// (`CreateVertexShader`, `CreatePixelShader`, `CreateVertexDeclaration`) and counted them through
+/// their own interface (`AddRef`, `Release`) calls these instead: no device vtable, no device entry,
+/// no Direct3D 9 interface. The object's address stays the handle the game keeps where it kept the
+/// Direct3D 9 pointer (B.2: during the transition the handle is the model's object, so the bindings,
+/// the sections and the render side name it as before), and its creation reaches the renderer's
+/// shader converter and its executor's table in the stream's order. The object's own table is a
+/// trapping one: a call through it stops the run naming its caller (code that still treats it as a
+/// Direct3D 9 object).
+pub struct Resources {
+    /// Whether the layer makes this run's shaders and declarations natively (as a section opens:
+    /// wgpu alone draws, the stream not recorded).
+    pub on: fn(&Engine) -> bool,
+    /// `CreateVertexShader` (`pixel` false) or `CreatePixelShader` of `device` with the function's
+    /// tokens at `function`, the object written to `out`: the call's answer.
+    pub create_shader: fn(&mut Engine, device: u32, pixel: bool, function: u32, out: u32) -> u32,
+    /// `CreateVertexDeclaration` of `device` with the elements at `elements` (up to and including
+    /// `D3DDECL_END`), the object written to `out`: the call's answer.
+    pub create_declaration: fn(&mut Engine, device: u32, elements: u32, out: u32) -> u32,
+    /// A native object's count raised (what its `AddRef` answered): the count after.
+    pub add_ref: fn(&mut Engine, object: u32) -> u32,
+    /// A native object's count given back (what its `Release` answered): the count after; the
+    /// object goes when nothing holds it.
+    pub release: fn(&mut Engine, object: u32) -> u32,
+    /// The code address of a native object's table's first slot: an object whose table starts with
+    /// it is a native one.
+    pub trap_code: u32,
 }
 
 /// The recording context written straight from the device entry (DESIGN F, PR 1.2), one function
@@ -214,6 +291,104 @@ pub fn install(hooks: &'static Hooks) {
     let _ = HOOKS.set(hooks);
 }
 
+/// Whether a native resource has ever been made in this process: [`add_ref`]'s and [`release`]'s
+/// first test, a plain load, so a run without them reads nothing else.
+static MADE: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    /// Tests: [`resources_on`]'s answer on this thread whatever `NV_NATIVE_DRAW` says (0: the run's
+    /// own; 1 off, 2 on).
+    static RESOURCES_FOR_TESTS: Cell<u8> = const { Cell::new(0) };
+}
+
+/// Tests: the native resources on or off on this thread from now on (`None`: the run's own answer,
+/// [`resources_on`]), so tests side by side keep their own.
+#[doc(hidden)]
+pub fn resources_for_tests(on: Option<bool>) {
+    RESOURCES_FOR_TESTS.with(|r| r.set(on.map_or(0, |on| 1 + u8::from(on))));
+}
+
+/// Whether this run makes the game's shaders and vertex declarations natively ([`Resources`]):
+/// `NV_NATIVE_DRAW` asked for it, the kept draw records are off and the platform layer agrees
+/// ([`Resources::on`]). Asked at each creation, which is rare (the game's shader package at start,
+/// a declaration when a geometry's layout changes).
+pub fn resources_on(e: &Engine) -> bool {
+    let wanted = match RESOURCES_FOR_TESTS.with(Cell::get) {
+        0 => wanted(),
+        n => n == 2,
+    };
+    wanted
+        && crate::draw_items::mode() == crate::draw_items::Mode::Off
+        && HOOKS.get().is_some_and(|h| (h.resources.on)(e))
+}
+
+/// `device`'s `CreateVertexShader` (`pixel` false) or `CreatePixelShader` (the function at
+/// `function`, the object written to `out`) made natively when [`resources_on`] ([`Resources`]):
+/// the call's answer, as the device's slot answers it. `None` (nothing done): the caller makes it
+/// through the device's slot as before.
+pub fn create_shader(
+    e: &mut Engine,
+    device: u32,
+    pixel: bool,
+    function: u32,
+    out: u32,
+) -> Option<u32> {
+    if !resources_on(e) {
+        return None;
+    }
+    let h = HOOKS.get()?;
+    MADE.store(true, Relaxed);
+    Some((h.resources.create_shader)(e, device, pixel, function, out))
+}
+
+/// `device`'s `CreateVertexDeclaration` (the elements at `elements`, the object written to `out`)
+/// made natively when [`resources_on`], as [`create_shader`].
+pub fn create_declaration(e: &mut Engine, device: u32, elements: u32, out: u32) -> Option<u32> {
+    if !resources_on(e) {
+        return None;
+    }
+    let h = HOOKS.get()?;
+    MADE.store(true, Relaxed);
+    Some((h.resources.create_declaration)(e, device, elements, out))
+}
+
+/// The layer's resource side when `object` is a native shader or declaration (its table starts with
+/// [`Resources::trap_code`]); `None` for every other object, at once (one load) when none was ever
+/// made.
+#[inline]
+fn native_object(e: &Engine, object: u32) -> Option<&'static Resources> {
+    if !MADE.load(Relaxed) || object == 0 {
+        return None;
+    }
+    let h = HOOKS.get()?;
+    let table = e.mem.u32(object);
+    (e.mem.u32(table) == h.resources.trap_code).then_some(&h.resources)
+}
+
+/// Whether `object` is a shader or declaration made natively ([`create_shader`],
+/// [`create_declaration`]).
+pub fn is_native(e: &Engine, object: u32) -> bool {
+    native_object(e, object).is_some()
+}
+
+/// `object->AddRef()` (its slot 4) for the game's code that counts a shader or declaration: a native
+/// one's count raised by the layer ([`Resources::add_ref`]), any other object's own slot as before.
+/// The answer is the count after.
+pub fn add_ref(e: &mut Engine, object: u32) -> crate::abi::Ret {
+    match native_object(e, object) {
+        Some(r) => crate::abi::RetVal::into_ret((r.add_ref)(e, object)),
+        None => e.vcall(object, 4, &[]),
+    }
+}
+
+/// `object->Release()` (its slot 8), as [`add_ref`].
+pub fn release(e: &mut Engine, object: u32) -> crate::abi::Ret {
+    match native_object(e, object) {
+        Some(r) => crate::abi::RetVal::into_ret((r.release)(e, object)),
+        None => e.vcall(object, 8, &[]),
+    }
+}
+
 /// The platform layer's hooks, once installed.
 #[inline]
 pub fn hooks() -> Option<&'static Hooks> {
@@ -312,6 +487,25 @@ pub fn ever() -> bool {
 /// the platform layer's next `open` closes the section left open first.
 pub struct Section(bool);
 
+/// The threads (by their own id) whose section a drop left without its end: the thread unwound out of
+/// it (a panic, a C++ throw, the thread's exit). The platform layer's next open on another thread
+/// may then end that section in its place (REVIEW-1297 low 1: the loading thread's interface section
+/// left open refused every later section on main). A thread's id is never used again in a process.
+static ABANDONED: std::sync::Mutex<Vec<std::thread::ThreadId>> = std::sync::Mutex::new(Vec::new());
+
+/// Whether the thread `id` left its section open by unwinding out of it ([`ABANDONED`]); the record
+/// taken (the caller ends that section).
+pub fn take_abandoned(id: std::thread::ThreadId) -> bool {
+    let mut a = ABANDONED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let found = a.iter().position(|t| *t == id);
+    if let Some(at) = found {
+        a.swap_remove(at);
+    }
+    found.is_some()
+}
+
 impl Section {
     /// Opens a section on this thread when the run asked for them and nothing refuses it.
     /// `others` is whether something else keeps state around the halves' calls (the drawing
@@ -369,6 +563,11 @@ impl Drop for Section {
     fn drop(&mut self) {
         if self.0 {
             IN_SECTION.with(|s| s.set(false));
+            // Left without its end: the platform layer may end it from another thread.
+            ABANDONED
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(std::thread::current().id());
             crate::real_threads::native_look_again();
         }
     }
@@ -392,6 +591,8 @@ struct Now(Option<Pass>);
 impl Now {
     #[inline]
     fn enter(pass: Pass) -> Now {
+        #[cfg(any(test, feature = "test-support"))]
+        testing::ENTERED.with(|n| n.set(n.get() + 1));
         Now(PASS_NOW.with(|p| p.replace(Some(pass))))
     }
 }
@@ -404,11 +605,12 @@ impl Drop for Now {
 }
 
 /// `f`, one of the frame's passes outside the world-draw halves (the shadow maps, the water: DESIGN
-/// F, PR 2.1; the first person, the extra scenes: PR 2.2), run on `e`'s thread as a native section
+/// F, PR 2.1; the first person, the extra scenes: PR 2.2; the image space, the 3D menus: PR 3.1;
+/// the interface, the movies, the frame's own calls: PR 3.2), run on `e`'s thread as a native section
 /// of `pass` when the run asked for sections (`NV_NATIVE_DRAW`), unless this thread is in a section
-/// already (a pass inside a half or another pass: that section takes its calls), it is not the main
-/// thread (the device's one section is the main thread's; another thread's calls are boundaries of
-/// it), the drawing thread is on for the run (it keeps state of its own around the halves' device
+/// already (a pass inside a half or another pass: that section takes its calls), it is neither the
+/// main thread (the device's sections are the main thread's; another thread's calls are boundaries
+/// of them) nor a pass [`off_main`] allows elsewhere, the drawing thread is on for the run (it keeps state of its own around the halves' device
 /// calls, as for the halves), or [`Section::open_as`] refuses. With its section, the pass's device
 /// calls hold the device lock as a half's do (`real_threads::DirectHalf`), so the device entry takes
 /// them into the section. Off: `f` alone.
@@ -428,11 +630,23 @@ pub fn pass_for_tests<R>(e: &mut Engine, pass: Pass, f: impl FnOnce(&mut Engine)
     section_pass(e, pass, f)
 }
 
+/// Whether a pass of `pass` may be a section on a thread other than the main one: the interface
+/// (PR 3.2), which the loading screen's thread (`LoadingMenu`'s `ThreadProc`, `0078d490`) draws
+/// while main loads. The platform layer has one section open a device at a time: a pass on another
+/// thread while one is open opens none (that thread's calls are boundaries of the open one).
+#[inline]
+pub fn off_main(pass: Pass) -> bool {
+    pass == Pass::Interface
+}
+
 /// [`pass`]'s section, when one opens.
 fn section_pass<R>(e: &mut Engine, pass: Pass, f: impl FnOnce(&mut Engine) -> R) -> R {
     // The drawing thread asked for the run (one load when it is off for every run): a run's own
     // test, so another engine's drawing thread (tests run side by side) changes nothing here.
-    if in_section() || !crate::thread_host::on_main(e) || crate::draw_thread::is_on(e) {
+    if in_section()
+        || !(off_main(pass) || crate::thread_host::on_main(e))
+        || crate::draw_thread::is_on(e)
+    {
         return f(e);
     }
     let section = Section::open_as(e, pass);
@@ -442,6 +656,124 @@ fn section_pass<R>(e: &mut Engine, pass: Pass, f: impl FnOnce(&mut Engine) -> R)
     section.end(e);
     drop(direct);
     r
+}
+
+/// Other crates' unit tests of the game's code that makes and counts shaders and declarations
+/// (stage 4, PR 4.1): a stand-in platform layer whose resources are plain objects in the engine's
+/// memory, every call written down on this thread. Sections never open with it.
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod testing {
+    use super::*;
+    use std::cell::RefCell;
+
+    /// The stand-in's trap code: a native object's table starts with it.
+    pub const TRAP: u32 = 0x7f7f_0000;
+
+    thread_local! {
+        static TAKEN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    fn took(what: String) {
+        TAKEN.with(|t| t.borrow_mut().push(what));
+    }
+
+    /// A native object: its table (one word, [`TRAP`]) and its count at +4, written to `out`.
+    fn object(e: &mut Engine, out: u32) -> u32 {
+        let table = e.mem.alloc(4);
+        e.mem.set_u32(table, TRAP);
+        let object = e.mem.alloc(8);
+        e.mem.set_u32(object, table);
+        e.mem.set_u32(object + 4, 1);
+        e.mem.set_u32(out, object);
+        object
+    }
+
+    const NONE: Direct = Direct {
+        render_state: |_, _, _, _| false,
+        stage_state: |_, _, _, _, _| false,
+        sampler_state: |_, _, _, _, _| false,
+        texture: |_, _, _, _| false,
+        stream_source: |_, _, _, _, _, _| false,
+        binding: |_, _, _, _| false,
+        constants: |_, _, _, _, _, _| false,
+        draw: |_, _, _, _, _| false,
+        draw_indexed: |_, _, _, _, _, _, _, _| false,
+        transform: |_, _, _, _| false,
+    };
+
+    static STAND_IN: Hooks = Hooks {
+        open: |_, _| false,
+        close: |_| {},
+        own: |_| None,
+        entry: |_, _, _, _| 0,
+        direct: NONE,
+        check: NONE,
+        resources: Resources {
+            on: |_| true,
+            create_shader: |e, device, pixel, function, out| {
+                let o = object(e, out);
+                let kind = if pixel { "pixel" } else { "vertex" };
+                took(format!(
+                    "{kind} shader {o:#x} of {device:#x} from {function:#x}"
+                ));
+                0
+            },
+            create_declaration: |e, device, elements, out| {
+                let o = object(e, out);
+                took(format!(
+                    "declaration {o:#x} of {device:#x} from {elements:#x}"
+                ));
+                0
+            },
+            add_ref: |e, object| {
+                let n = e.mem.u32(object + 4) + 1;
+                e.mem.set_u32(object + 4, n);
+                took(format!("add_ref {object:#x} -> {n}"));
+                n
+            },
+            release: |e, object| {
+                let n = e.mem.u32(object + 4).wrapping_sub(1);
+                e.mem.set_u32(object + 4, n);
+                took(format!("release {object:#x} -> {n}"));
+                n
+            },
+            trap_code: TRAP,
+        },
+    };
+
+    /// The stand-in installed (unless a layer is already: the first install wins), the native
+    /// resources on for this thread ([`resources_for_tests`]) and its record emptied. Off again with
+    /// `resources_for_tests(None)`.
+    pub fn native_on() {
+        install(&STAND_IN);
+        resources_for_tests(Some(true));
+        TAKEN.with(|t| t.borrow_mut().clear());
+    }
+
+    /// What the stand-in took on this thread since [`native_on`], emptied.
+    pub fn taken() -> Vec<String> {
+        TAKEN.with(|t| std::mem::take(&mut *t.borrow_mut()))
+    }
+
+    thread_local! {
+        /// The frame's passes this thread entered ([`pass`]).
+        pub(super) static ENTERED: Cell<u64> = const { Cell::new(0) };
+    }
+
+    /// How many of the frame's passes ([`pass`], [`pass_for_tests`]) this thread has entered, with
+    /// or without a section: a test sees a pass that was entered for nothing.
+    pub fn passes_entered() -> u64 {
+        ENTERED.with(Cell::get)
+    }
+
+    /// A native object of the stand-in for a test to give the game's code (its count 1).
+    pub fn native_object(e: &mut Engine) -> u32 {
+        let out = e.mem.alloc(4);
+        let o = object(e, out);
+        MADE.store(true, Relaxed);
+        o
+    }
 }
 
 #[cfg(test)]
@@ -495,6 +827,34 @@ mod tests {
         entry: |_, _, _, _| 0,
         direct: NONE,
         check: NONE,
+        resources: Resources {
+            on: |_| true,
+            // A native object: a table at 0x9100 whose first slot is the trap code 0x9200.
+            create_shader: |e, _, pixel, _, out| {
+                let object = 0x9000 + 8 * u32::from(pixel);
+                e.mem.set_u32(object, 0x9100);
+                e.mem.set_u32(object + 4, 1);
+                e.mem.set_u32(out, object);
+                0
+            },
+            create_declaration: |e, _, _, out| {
+                e.mem.set_u32(0x9010, 0x9100);
+                e.mem.set_u32(0x9014, 1);
+                e.mem.set_u32(out, 0x9010);
+                0
+            },
+            add_ref: |e, object| {
+                let n = e.mem.u32(object + 4) + 1;
+                e.mem.set_u32(object + 4, n);
+                n
+            },
+            release: |e, object| {
+                let n = e.mem.u32(object + 4) - 1;
+                e.mem.set_u32(object + 4, n);
+                n
+            },
+            trap_code: 0x9200,
+        },
     };
 
     /// A fresh engine with the stand-in layer, this thread's counts cleared.
@@ -602,7 +962,6 @@ mod tests {
     #[test]
     fn the_first_person_and_an_extra_scene_are_sections_of_their_kinds() {
         let mut e = engine();
-        assert_eq!(Pass::KINDS, 5);
         assert_eq!(
             [Pass::FirstPerson.index(), Pass::Scene.index()],
             [3, 4],
@@ -646,6 +1005,39 @@ mod tests {
         e.kernel.threads.current = 0;
         pass_for_tests(&mut e, Pass::Scene, |_| assert!(in_section()));
         assert_eq!(opened(), vec![Pass::Scene], "the main thread's");
+    }
+
+    /// PR 3.2: the interface is a section on another thread too (the loading screen's thread draws
+    /// it while main loads); the scenes it draws are its section; any other kind there opens none.
+    #[test]
+    fn the_interface_off_the_main_thread_is_a_section() {
+        let mut e = engine();
+        e.kernel.threads.current = 2;
+        assert!(off_main(Pass::Interface));
+        pass_for_tests(&mut e, Pass::Interface, |e| {
+            assert!(in_section());
+            pass_for_tests(e, Pass::Scene, |_| {
+                assert!(in_section(), "the interface's section");
+            });
+        });
+        assert_eq!(opened(), vec![Pass::Interface]);
+        assert_eq!(CLOSED.with(Cell::get), 1);
+        for pass in [
+            Pass::Half,
+            Pass::ShadowMaps,
+            Pass::Water,
+            Pass::FirstPerson,
+            Pass::Scene,
+            Pass::ImageSpace,
+            Pass::Menu,
+            Pass::Movie,
+            Pass::Frame,
+        ] {
+            assert!(!off_main(pass), "{pass:?}");
+            pass_for_tests(&mut e, pass, |_| assert!(!in_section(), "{pass:?}"));
+        }
+        assert_eq!(opened(), vec![Pass::Interface], "no other kind off main");
+        e.kernel.threads.current = 0;
     }
 
     /// REVIEW-1282 nit 1: with the drawing thread on for the run, a pass opens no section (the
@@ -709,5 +1101,158 @@ mod tests {
         pass_for_tests(&mut e, Pass::Scene, |_| {
             assert!(!crate::real_threads::direct_on_here(), "a refused pass")
         });
+    }
+
+    /// The image space and the 3D menus (PR 3.1): each a section of its own kind. A 3D menu's
+    /// scene and screen effect are its section (each their own pass while they run); the effects
+    /// of the scene's chain are the chain's section; an effect drawn inside a world-draw half or
+    /// another pass (the water's refraction copy, a shadow map's blur, the first person's menu) is
+    /// that section's.
+    #[test]
+    fn the_image_space_and_a_3d_menu_are_sections_of_their_kinds() {
+        let mut e = engine();
+        assert_eq!(
+            [Pass::ImageSpace.index(), Pass::Menu.index()],
+            [5, 6],
+            "each its place in a table of the kinds"
+        );
+        // A 3D menu: its target and clear, its scene, its screen effect.
+        pass_for_tests(&mut e, Pass::Menu, |e| {
+            assert!(in_section());
+            assert_eq!(pass_now(), Some(Pass::Menu));
+            pass_for_tests(e, Pass::Scene, |_| {
+                assert_eq!(pass_now(), Some(Pass::Scene));
+            });
+            pass_for_tests(e, Pass::ImageSpace, |_| {
+                assert!(in_section(), "the menu's section");
+                assert_eq!(pass_now(), Some(Pass::ImageSpace));
+            });
+            assert_eq!(pass_now(), Some(Pass::Menu));
+            assert_eq!(CLOSED.with(Cell::get), 0, "neither ended a section");
+        });
+        assert_eq!(
+            opened(),
+            vec![Pass::Menu],
+            "its scene and effect opened none"
+        );
+        assert_eq!(CLOSED.with(Cell::get), 1);
+        // The scene's chain: one section, its effects inside it.
+        pass_for_tests(&mut e, Pass::ImageSpace, |e| {
+            for _ in 0..3 {
+                pass_for_tests(e, Pass::ImageSpace, |_| assert!(in_section()));
+            }
+        });
+        assert_eq!(opened(), vec![Pass::Menu, Pass::ImageSpace]);
+        assert_eq!(CLOSED.with(Cell::get), 2);
+        // An effect inside a half (the water surface's refraction copy) or the first person: theirs.
+        let half = Section::open(&mut e);
+        pass_for_tests(&mut e, Pass::ImageSpace, |_| assert!(in_section()));
+        half.end(&mut e);
+        pass_for_tests(&mut e, Pass::FirstPerson, |e| {
+            pass_for_tests(e, Pass::Menu, |e| {
+                pass_for_tests(e, Pass::ImageSpace, |_| assert!(in_section()));
+            });
+        });
+        assert_eq!(
+            opened(),
+            vec![Pass::Menu, Pass::ImageSpace, Pass::Half, Pass::FirstPerson]
+        );
+        assert_eq!(CLOSED.with(Cell::get), 4);
+        assert_eq!(pass_now(), None);
+    }
+
+    /// The interface, a movie's frame and the frame's own calls (PR 3.2): each a section of its own
+    /// kind. The interface's menus' scenes (extra scenes) and a 3D menu it draws are its section;
+    /// the frame's own calls between two passes open a section each time.
+    #[test]
+    fn the_interface_a_movie_and_the_frame_s_own_calls_are_sections_of_their_kinds() {
+        let mut e = engine();
+        assert_eq!(Pass::KINDS, 10);
+        assert_eq!(
+            [
+                Pass::Interface.index(),
+                Pass::Movie.index(),
+                Pass::Frame.index()
+            ],
+            [7, 8, 9],
+            "each its place in a table of the kinds"
+        );
+        pass_for_tests(&mut e, Pass::Interface, |e| {
+            assert!(in_section());
+            assert_eq!(pass_now(), Some(Pass::Interface));
+            for _ in 0..2 {
+                pass_for_tests(e, Pass::Scene, |_| {
+                    assert!(in_section(), "the interface's section");
+                    assert_eq!(pass_now(), Some(Pass::Scene));
+                });
+            }
+            pass_for_tests(e, Pass::Menu, |_| assert!(in_section()));
+            assert_eq!(pass_now(), Some(Pass::Interface));
+            assert_eq!(
+                CLOSED.with(Cell::get),
+                0,
+                "no scene or menu ended a section"
+            );
+        });
+        assert_eq!(opened(), vec![Pass::Interface], "its scenes opened none");
+        pass_for_tests(&mut e, Pass::Movie, |_| {
+            assert!(in_section());
+            assert_eq!(pass_now(), Some(Pass::Movie));
+        });
+        // The margins' scissor before the world, then the side bars after the interface.
+        pass_for_tests(&mut e, Pass::Frame, |_| assert!(in_section()));
+        pass_for_tests(&mut e, Pass::Interface, |_| {});
+        pass_for_tests(&mut e, Pass::Frame, |_| assert!(in_section()));
+        assert_eq!(
+            opened(),
+            vec![
+                Pass::Interface,
+                Pass::Movie,
+                Pass::Frame,
+                Pass::Interface,
+                Pass::Frame
+            ]
+        );
+        assert_eq!(CLOSED.with(Cell::get), 5);
+        assert_eq!(pass_now(), None);
+    }
+
+    /// Stage 4, PR 4.1: with the resources on, a shader or declaration is made through the layer (no
+    /// device slot) and a native object is counted by the layer; any other object keeps its own
+    /// slots, and off nothing is made here (the caller goes the old way).
+    #[test]
+    fn shaders_and_declarations_are_made_natively_when_on() {
+        let mut e = engine();
+        e.map(0x9000, 0x1000);
+        // An object of the old kind: its `AddRef` answers 11, its `Release` 22.
+        e.put_vtable(0x9400, &[0, 0x9500, 0x9504]);
+        e.register(0x9500, |_, _| crate::abi::RetVal::into_ret(11u32));
+        e.register(0x9504, |_, _| crate::abi::RetVal::into_ret(22u32));
+        let other = 0x9300;
+        e.mem.set_u32(other, 0x9400);
+        // The native objects' table: its first slot the trap code.
+        e.mem.set_u32(0x9100, 0x9200);
+        resources_for_tests(Some(false));
+        assert!(!resources_on(&e));
+        assert_eq!(create_shader(&mut e, 1, false, 0x9800, 0x9900), None);
+        assert_eq!(create_declaration(&mut e, 1, 0x9800, 0x9904), None);
+        assert_eq!(e.mem.u32(0x9900), 0, "nothing made off");
+        resources_for_tests(Some(true));
+        assert!(resources_on(&e));
+        assert_eq!(create_shader(&mut e, 1, false, 0x9800, 0x9900), Some(0));
+        assert_eq!(create_shader(&mut e, 1, true, 0x9800, 0x9908), Some(0));
+        assert_eq!(create_declaration(&mut e, 1, 0x9800, 0x9904), Some(0));
+        let made = [0x9900, 0x9908, 0x9904].map(|out| e.mem.u32(out));
+        assert_eq!(made, [0x9000, 0x9008, 0x9010]);
+        for object in made {
+            assert!(is_native(&e, object));
+            assert_eq!(add_ref(&mut e, object).u32(), 2, "the layer's count");
+            assert_eq!(release(&mut e, object).u32(), 1);
+        }
+        assert!(!is_native(&e, other));
+        assert!(!is_native(&e, 0));
+        assert_eq!(add_ref(&mut e, other).u32(), 11, "its own slot");
+        assert_eq!(release(&mut e, other).u32(), 22, "its own slot");
+        resources_for_tests(None);
     }
 }

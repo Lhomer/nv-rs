@@ -19,6 +19,15 @@ use engine_typed::dispatch::{self, math, refs, scene};
 use engine_typed::particles;
 use engine_typed::scene::passes;
 
+// Batch 7 of the scene lane: the other classes' update slots, the compound frustum's program and
+// the shadow scene node's shared compound frustum.
+#[path = "typed_dispatch/scene_classes.rs"]
+mod scene_classes;
+// Batch 6 of the scene lane: the scene family's property passes, children and node lifetime, and
+// the culling process and camera constructors.
+#[path = "typed_dispatch/scene_nodes.rs"]
+mod scene_nodes;
+
 /// Where the test's virtual functions are registered: past `.text`, one per vtable slot.
 const VT_FN: u32 = 0x00ff_2000;
 /// The log the stand-ins write (a count, then `(tag, word)` pairs).
@@ -391,6 +400,11 @@ const PLAIN: &[(u32, &[u32])] = &[
     (0x00c5_e350, &[0x004f_0000]),
     (0x00c5_e3d0, &[0x004f_0000]),
     (0x00c5_e450, &[0x004f_0000]),
+    (0x00c1_af20, &[0x004f_0000]),
+    (0x00c3_a5b0, &[0x004f_0000]),
+    (0x00c4_4e40, &[0x004f_0000]),
+    (0x00c4_4e70, &[0x004f_0000]),
+    (0x00c4_4ea0, &[0x004f_0000]),
     (0x004b_5fc0, &[0x004b_5ff0, 0x004b_6100]),
     (0x004b_5ff0, &[0x004b_6100]),
     (0x004c_8f30, &[0x004b_ffb0, 0x004b_fba0]),
@@ -435,10 +449,11 @@ const PATHING_CALLED: &[u32] = &[
 trait Common {
     fn common(self, function: u32) -> Diff;
     /// [`Common::common`] with the culling family's functions by address, to their translations on
-    /// both sides. Its maths is native: what also runs off the main thread rounds a sum of products
-    /// once where the exe's 24-bit code rounds each step, so on the main thread's control word it parts
-    /// from the exe in the last bits (the culling family's own tests compare it there, within their
-    /// tolerance). The scene family's maths, compared on that word, runs it translated.
+    /// both sides. Its maths is native: the frustum planes and the plane constructor round each step as
+    /// the exe's 24-bit code does, but the bounds' transforms and merges still round a sum of products
+    /// once, so on the main thread's control word those can part from the exe in the last bits (the
+    /// culling family's own tests compare them there, within their tolerance). The scene family's maths,
+    /// compared on that word, runs it translated.
     fn culling_translated(self, function: u32) -> Diff;
     /// [`Common::culling_translated`] with this family's functions the scene family calls by address too
     /// ([`SCENE_DISPATCH_CALLED`]), so the scene family's own work compares bit for bit on the main
@@ -4703,7 +4718,9 @@ fn master_walk_world(e: &mut Engine, case: &Case) -> Vec<u32> {
 }
 
 /// The block allocation and frees the child array and the destructors call: logged, the allocation
-/// a new block.
+/// a new block; and what `NiNode`'s destructor body (the scene family's `00a5e930`) calls past this
+/// family: the child block's free, the property list's `RemoveAll`, `NiObjectNET`'s body, and
+/// `NiNode`'s vtable.
 fn master_frees(e: &mut Engine) {
     e.register(0x00aa_1070, |e, a| {
         log(e, 0x1070, a[0]);
@@ -4712,10 +4729,18 @@ fn master_frees(e: &mut Engine) {
     e.register(0x00aa_10f0, logged_free::<0x10f0>);
     e.register(0x00aa_4060, logged_free::<0x4060>);
     e.register(0x00aa_1460, logged_free::<0x1460>);
-    e.register(0x00a5_e930, logged_free::<0xe930>);
+    e.register(0x004b_0220, logged_free::<0x0220>);
+    e.register(0x004a_4650, logged_free::<0x4650>);
+    e.register(0x00a5_c240, logged_free::<0xc240>);
+    // `NiNode`'s vtable, which that body stores before it detaches each child through +0xec: the
+    // slots stand-ins.
+    e.map(0x0109_b000, 0x1000);
+    for s in (0..0x120).step_by(4) {
+        e.mem.set_u32(0x0109_b5ac + s, VT_FN + s);
+    }
 }
 
-/// A free (or `NiNode`'s destructor body): its first two arguments logged under `TAG`, answers 0.
+/// A free (or a destructor body): its first two arguments logged under `TAG`, answers 0.
 fn logged_free<const TAG: u32>(e: &mut Engine, a: &[u32]) -> Ret {
     log(e, TAG, a[0]);
     log(e, TAG | 0x8000, a.get(1).copied().unwrap_or(0));

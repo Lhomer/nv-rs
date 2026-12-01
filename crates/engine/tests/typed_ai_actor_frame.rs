@@ -205,7 +205,6 @@ fn stand_ins(e: &mut Engine) {
         log_words(e, 0x0f, a);
         ret(u32::from(e.mem.u32(ANSWERS + 4 * 0x0f) & a[1] != 0))
     });
-    e.register(0x0056_6950, logged::<0x10>);
     e.register(0x0066_ed60, |e, a| {
         log_words(e, 0x11, a);
         let result = e.mem.u32(ANSWERS + 4 * 0x31);
@@ -214,8 +213,6 @@ fn stand_ins(e: &mut Engine) {
     });
     e.register(0x0046_1580, logged::<0x16>);
     e.register(0x0070_2680, logged::<0x17>);
-    e.register(0x009b_b080, logged::<0x18>);
-    e.register(0x008f_ec10, logged::<0x19>);
     e.register(0x0042_5fd0, logged::<0x1a>);
     e.register(0x0055_0200, |e, a| {
         log_words(e, 0x1b, a);
@@ -258,7 +255,6 @@ fn stand_ins(e: &mut Engine) {
     e.register(0x005a_e3d0, logged::<0x3a>);
     e.register(0x0093_34b0, logged::<0x3b>);
     // `PlayerCharacter::IsSleepingorResting`.
-    e.register(0x0094_df60, logged::<0x3c>);
 }
 
 /// The objects of a seed's world.
@@ -400,6 +396,15 @@ fn world(e: &mut Engine, seed: u32, real_slots: bool) -> World {
     for s in [0x35c, 0x454, 0x6b8, 0x748, 0x750] {
         answer(e, process, s, r.pick(&[0, 0, 1, 0x40]));
     }
+    // The muzzle flash the slot 0x6b8 answers (when not 0): a flash without a node, which its
+    // update (the AI family's `009bb080`, run by the Diffs) leaves at once.
+    let flash = e.mem.alloc(0x20);
+    if e.mem.u32(e.mem.u32(process) + VT_SLOTS + 0x6b8) != 0 {
+        answer(e, process, 0x6b8, flash);
+    }
+    // The fade (`008fec10`) at rest: state 0 with the alpha at 1.0.
+    e.mem.set_u32(process + 0x3e8, 0);
+    e.mem.set_u32(process + 0x3ec, 0x3f80_0000);
     let list = e.mem.alloc(8);
     e.mem.set_u32(list, r.pick(&[0, 1, 100]));
     // The lip-sync animation: the stand-in slot's answer, and the word the real body reads.
@@ -444,6 +449,9 @@ fn world(e: &mut Engine, seed: u32, real_slots: bool) -> World {
     for tag in 1u32..0x3d {
         e.mem.set_u32(ANSWERS + 4 * tag, r.pick(&[0, 1]));
     }
+    // The actor's byte at +0x18d (`00566950`) from tag 0x10's answer.
+    let byte = e.mem.u32(ANSWERS + 4 * 0x10) as u8;
+    e.mem.set_u8(actor + 0x18d, byte);
     e.mem
         .set_u32(ANSWERS + 4 * 0x0a, r.pick(&[0x3f80_0000, 0x3f00_0000]));
     e.mem.set_u32(
@@ -506,7 +514,7 @@ fn world(e: &mut Engine, seed: u32, real_slots: bool) -> World {
     // `real_slots`, those bodies in its slots 0x22c, 0x6b8, 0x3e4 and 0x454 now and then.
     e.mem.set_u32(ANSWERS + 4 * 0x3e, r.pick(&[0, 0, 1]));
     e.mem.set_u32(process + 4, package);
-    e.mem.set_u32(process + 0x3d4, r.pick(&[0, 0x0bad_03d4]));
+    e.mem.set_u32(process + 0x3d4, r.pick(&[0, flash]));
     e.mem
         .set_u16(process + 0x2ec, r.pick(&[0, 9, 0x11, 0xffff]) as u16);
     e.mem.set_u8(process + 0x135, r.pick(&[0, 1]) as u8);
@@ -1122,6 +1130,10 @@ fn actor_frame_bodies_reach_their_branches() {
         for (row, t) in rows.iter().zip(taken.iter_mut()) {
             let mut e = Engine::new_untyped_for_test();
             let w = world(&mut e, seed, false);
+            // The muzzle flash's update and the fade (the AI family's, run by the Diffs) as logged
+            // stand-ins here, where no family is on: they show the branches.
+            e.register(0x009b_b080, logged::<0x18>);
+            e.register(0x008f_ec10, logged::<0x19>);
             let this = if row.1 == 0x0088_03a0 {
                 e.mem.set_u32(w.actor + 0x20, w.base);
                 w.actor + 0xa4

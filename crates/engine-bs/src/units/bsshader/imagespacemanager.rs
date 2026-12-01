@@ -6797,7 +6797,13 @@ fn with_image_space_context<R>(e: &mut Engine, body: impl FnOnce(&mut Engine) ->
 /// and the first at 1, its vtable slot +4 runs with the `NiPointer` at +0x1f8 (when the byte at
 /// +0x1fc is set) or +0x1f0, the word and the last two words, and both textures are taken back
 /// (null at 0 and 1); then both stack textures are destroyed (`00ba3a00`), the second first.
+///
+/// Port-added (REVIEW-1290 nit 2): the whole draw is one native section of the image space when the
+/// run asks for them (`NV_NATIVE_DRAW`; `engine_core::native_draw::pass`). Its callers are
+/// `00b97550` (an effect drawn on its own: already the image space's section) and the interior local
+/// map (`0054e830`, effect 0xe after its scene), which calls it directly.
 // Translation incomplete: 00b8c830 - the C++ exception frame (FS:[0] chain, unwind states 0 to 2 for the two stack textures) is not translated.
+#[allow(clippy::too_many_arguments)]
 pub fn image_space_manager_render_effect_ov2(
     e: &mut Engine,
     this: Ptr,
@@ -6808,6 +6814,19 @@ pub fn image_space_manager_render_effect_ov2(
     fifth: u32,
     sixth: u32,
 ) {
+    engine_core::native_draw::pass(e, engine_core::native_draw::Pass::ImageSpace, |e| {
+        render_effect_ov2_in(
+            e,
+            this,
+            [effect, word, first_source, second_source, fifth, sixth],
+        )
+    });
+}
+
+/// [`image_space_manager_render_effect_ov2`]'s draw: the effect, the word, the two sources and the
+/// last two words.
+fn render_effect_ov2_in(e: &mut Engine, this: Ptr, words: [u32; 6]) {
+    let [effect, word, first_source, second_source, fifth, sixth] = words;
     let base = this.addr();
     with_image_space_context(e, |e| {
         e.with_stack(0x20, |e, locals| {
@@ -7264,6 +7283,10 @@ pub fn fn_00b93750(e: &mut Engine, this: Ptr) -> u8 {
 /// Unnamed in the engine map (unit `imagespacemanager.cpp`), `thiscall`, six stack words: an
 /// effect index and five words. Within the allocation context guard, runs `RenderEffect_ov2`
 /// (`00b8c830`) with the effect array's element at the index and the five words.
+///
+/// Port-added: the effect's draw is one native section of the image space when the run asks for
+/// them (`NV_NATIVE_DRAW`; `engine_core::native_draw::pass`), unless another pass's section takes
+/// it (the scene's chain `00b55ac0`, a 3D menu, the water, a shadow map, a world-draw half).
 // Translation incomplete: 00b97550 - the C++ exception frame (FS:[0] chain, unwind state 0 for the allocation context) is not translated.
 pub fn fn_00b97550(
     e: &mut Engine,
@@ -7275,19 +7298,21 @@ pub fn fn_00b97550(
     fifth: u32,
     sixth: u32,
 ) {
-    with_image_space_context(e, |e| {
-        let block = e.mem.u32(this.addr() + EFFECTS);
-        let effect = e.mem.u32(block.wrapping_add(index.wrapping_mul(4)));
-        image_space_manager_render_effect_ov2(
-            e,
-            this,
-            effect,
-            word,
-            first_source,
-            second_source,
-            fifth,
-            sixth,
-        );
+    engine_core::native_draw::pass(e, engine_core::native_draw::Pass::ImageSpace, |e| {
+        with_image_space_context(e, |e| {
+            let block = e.mem.u32(this.addr() + EFFECTS);
+            let effect = e.mem.u32(block.wrapping_add(index.wrapping_mul(4)));
+            image_space_manager_render_effect_ov2(
+                e,
+                this,
+                effect,
+                word,
+                first_source,
+                second_source,
+                fifth,
+                sixth,
+            );
+        });
     });
 }
 
@@ -13189,6 +13214,48 @@ mod manager_tests {
         }
     }
 
+    /// Port-added (REVIEW-1290 nit 2): `RenderEffect_ov2` runs as the image space's pass
+    /// (`engine_core::native_draw::pass`, a native section with `NV_NATIVE_DRAW`), so the interior
+    /// local map's direct call (`0054e830`, effect 0xe) draws in a section as `00b97550`'s does:
+    /// the textures set, the effect's draw, the textures destroyed; the pass ends with the call.
+    #[test]
+    fn render_effect_ov2_runs_as_the_image_space_pass() {
+        use engine_core::native_draw::{pass_now, Pass};
+        let mut e = Engine::new();
+        let object = effect(&mut e);
+        let this = manager(&mut e);
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        for addr in [
+            TEXTURE_SET_00BA37A0,
+            EFFECT_SET_TEXTURE_00BA3CB0,
+            0x0f00_1004,
+            IMAGE_SPACE_TEXTURE_DESTRUCT_00BA3A00,
+        ] {
+            let seen = seen.clone();
+            e.register_double(addr, move |_, _| {
+                seen.borrow_mut().push((addr, pass_now()));
+                Ret::default()
+            });
+        }
+        assert_eq!(pass_now(), None);
+        e.call(
+            0x00b8_c830,
+            &args![this, object, 0xeu32, 0x33u32, 0x44u32, 0x55u32, 0x66u32],
+        );
+        let seen = seen.borrow();
+        let image_space = Some(Pass::ImageSpace);
+        assert_eq!(seen.len(), 2 + 4 + 1 + 2, "{seen:x?}");
+        assert!(
+            seen.iter().any(|(a, _)| *a == 0x0f00_1004),
+            "the effect's draw"
+        );
+        assert!(
+            seen.iter().all(|(_, pass)| *pass == image_space),
+            "{seen:x?}"
+        );
+        assert_eq!(pass_now(), None, "the pass ended with the call");
+    }
+
     #[test]
     fn fn_00b8cad0_stores_the_word() {
         let mut e = Engine::new();
@@ -13479,6 +13546,41 @@ mod manager_tests {
         let set = calls(&e, TEXTURE_SET_00BA37A0);
         assert_eq!((set[0][1], set[1][1]), (0x33, 0x44));
         assert_eq!(e.mem.u32(tls + TLS_CONTEXT), 9);
+    }
+
+    /// Port-added: the effect's draw (its textures set, its slot +4) runs as the image space's
+    /// pass (`engine_core::native_draw::pass`, a native section with `NV_NATIVE_DRAW`), which ends
+    /// with the call.
+    #[test]
+    fn fn_00b97550_draws_the_effect_as_the_image_space_pass() {
+        use engine_core::native_draw::{pass_now, Pass};
+        let mut e = Engine::new();
+        // Each callee adds the pass it runs in (1 + its number, 0 for none) to the word at `seen`.
+        let seen = e.mem.alloc(4);
+        let mark = move |e: &mut Engine, _: &[u32]| {
+            let pass = pass_now().map_or(0, |p| p.index() as u32 + 1);
+            let sum = e.mem.u32(seen) * 8 + pass;
+            e.mem.set_u32(seen, sum);
+            Ret::default()
+        };
+        e.register_double(TEXTURE_SET_00BA37A0, mark);
+        e.register(EFFECT_SET_TEXTURE_00BA3CB0, |_, _| Ret::default());
+        e.register(IMAGE_SPACE_TEXTURE_DESTRUCT_00BA3A00, |_, _| Ret::default());
+        let (this, block) = with_effects(&mut e, 0x74);
+        let object = effect(&mut e);
+        e.register_double(0x0f00_1004, mark);
+        e.mem.set_u32(block + 4 * 7, object);
+        e.mem.set_u8(this + 0x1fc, 0);
+        e.mem.set_u32(this + 0x1f0, 0x1f0);
+        assert_eq!(pass_now(), None);
+        e.call(
+            0x00b9_7550,
+            &args![this, 7u32, 0x22u32, 0x33u32, 0x44u32, 0x55u32, 0x66u32],
+        );
+        // Two textures set, then the effect's draw: three marks, each the image space's.
+        let p = Pass::ImageSpace.index() as u32 + 1;
+        assert_eq!(e.mem.u32(seen), (p * 8 + p) * 8 + p);
+        assert_eq!(pass_now(), None, "the pass ended with the call");
     }
 
     #[test]

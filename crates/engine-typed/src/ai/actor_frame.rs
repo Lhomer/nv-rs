@@ -35,7 +35,7 @@
 //! rounding (`x87_add`, `x87_mul`).
 
 use super::middle_low_process::{calendar_day, current_package, procedure};
-use super::FAMILY;
+use super::{movement, FAMILY};
 use crate::{dispatch, extra_data, forms, slot_target};
 use engine_core::ptr::Ptr;
 use engine_core::typed::leaf;
@@ -78,6 +78,9 @@ const BYTE_145: u32 = 0x0087_d770;
 const KNOCKED: u32 = 0x0088_4560;
 const BASE_IMMOBILE: u32 = 0x0087_d750;
 const ANSWERS_FALSE: u32 = 0x0047_c850;
+/// `HighProcess::Update3dModel` (its slot 0x464) and the other classes' `004534f0` there.
+const UPDATE_3D_MODEL: u32 = 0x008f_69e0;
+const NOTHING_ONE_WORD: u32 = 0x0045_34f0;
 const ANSWERS_ZERO: u32 = 0x00ac_bb70;
 const LOCATION_ON_REFERENCE: u32 = 0x008a_e4c0;
 const PROCESS_ANIMATION: u32 = 0x0060_2150;
@@ -142,7 +145,7 @@ fn vats_scaled(e: &mut Engine, actor: u32, value: f32) -> f32 {
 }
 
 /// The actor's slot 0x22c with `exclude_six` (its life state test): `008844f0` as a typed call.
-fn in_state(e: &mut Engine, actor: u32, exclude_six: bool) -> bool {
+pub(super) fn in_state(e: &mut Engine, actor: u32, exclude_six: bool) -> bool {
     if slot_target(e, actor, 0x22c) == IN_STATE {
         typed_call!(
             dispatch::FAMILY,
@@ -155,7 +158,7 @@ fn in_state(e: &mut Engine, actor: u32, exclude_six: bool) -> bool {
 }
 
 /// The actor's 3D (slot 0x1d0): `0043fcd0` as a typed call.
-fn reference_3d(e: &mut Engine, actor: u32) -> u32 {
+pub(super) fn reference_3d(e: &mut Engine, actor: u32) -> u32 {
     if slot_target(e, actor, 0x1d0) == REFERENCE_3D {
         typed_call!(
             dispatch::FAMILY,
@@ -169,7 +172,7 @@ fn reference_3d(e: &mut Engine, actor: u32) -> u32 {
 }
 
 /// The actor's animation (slot 0x1e4): [`actor_animation`] as a typed call.
-fn animation_of(e: &mut Engine, actor: u32) -> u32 {
+pub(super) fn animation_of(e: &mut Engine, actor: u32) -> u32 {
     if slot_target(e, actor, 0x1e4) == ACTOR_ANIMATION {
         typed_call!(FAMILY, 0x008b_70d0, actor_animation(e, Ptr::new(actor)))
     } else {
@@ -178,7 +181,7 @@ fn animation_of(e: &mut Engine, actor: u32) -> u32 {
 }
 
 /// The actor's slot 0x21c (false in place when it holds `0047c850`).
-fn slot_21c(e: &mut Engine, actor: u32) -> bool {
+pub(super) fn slot_21c(e: &mut Engine, actor: u32) -> bool {
     slot_target(e, actor, 0x21c) != ANSWERS_FALSE && e.vcall(actor, 0x21c, &[]).bool()
 }
 
@@ -188,7 +191,7 @@ fn slot_360(e: &mut Engine, actor: u32) -> bool {
 }
 
 /// The actor's position (slot 0x1f4): `008ae4c0` as a typed call.
-fn position_of(e: &mut Engine, actor: u32) -> u32 {
+pub(super) fn position_of(e: &mut Engine, actor: u32) -> u32 {
     if slot_target(e, actor, 0x1f4) == LOCATION_ON_REFERENCE {
         typed_call!(
             dispatch::FAMILY,
@@ -217,7 +220,7 @@ fn day(e: &mut Engine) -> u32 {
 
 /// `PlayerCharacter::IsSleepingorResting` (`0094df60`) of the player.
 fn player_sleeping(e: &mut Engine, player: u32) -> bool {
-    e.call(0x0094_df60, &args![player]).bool()
+    movement::sleeping(e, player)
 }
 
 // ---- The one-load getters -------------------------------------------------------------------
@@ -558,7 +561,12 @@ pub fn actor_value_modified(e: &mut Engine, this: Ptr, index: u32) -> f32 {
     let combine = has(e, 0x800)
         || slot_360(e, actor)
         || has(e, 0x80)
-        || (e.call(0x0056_6950, &args![actor]).bool() && index == 0x10);
+        || ((typed_call!(
+            FAMILY,
+            0x0056_6950,
+            movement::force_next_update(e, Ptr::new(actor))
+        ) != 0)
+            && index == 0x10);
     if !combine {
         return base;
     }
@@ -672,9 +680,10 @@ fn move_out_of_cell(e: &mut Engine, actor: u32) {
 /// The step of an actor that is not the player (`thiscall(actor, time, unused)`, `RET 8`): none
 /// for a reference with the form flag 0x200000 (`00576d30`); the time (quieted, scaled for VATS);
 /// with a process and the menu 0x3f0 not shown (`00702680(0x3f0, 0)`), the process's slot 0x464
-/// with the actor and, when its muzzle flash (slot 0x6b8) is there, `009bb080(flash, time,
-/// actor)`; a reference with a base form gets [`move_out_of_cell`]; a process at level 0 gets
-/// `008fec10(process, actor)`.
+/// with the actor (`HighProcess::Update3dModel` as a typed call, nothing for `004534f0`) and, when
+/// its muzzle flash (slot 0x6b8) is there, `MuzzleFlash::Update(flash, time, actor)` (a typed
+/// call); a reference with a base form gets [`move_out_of_cell`]; a process at level 0 gets
+/// `HighProcess::FadeUpdate(process, actor)` (a typed call).
 pub fn non_player_step(e: &mut Engine, this: Ptr, time: f32, _unused: u32) {
     let actor = this.addr();
     let time = f32::from_bits(x87_quiet_bits(time.to_bits()));
@@ -684,12 +693,27 @@ pub fn non_player_step(e: &mut Engine, this: Ptr, time: f32, _unused: u32) {
     let time = vats_scaled(e, actor, time);
     if process_of(e, actor) != 0 && !e.call(0x0070_2680, &args![0x3f0u32, 0u32]).bool() {
         let process = process_of(e, actor);
-        e.vcall(process, 0x464, &args![actor]);
+        // `HighProcess::Update3dModel` as a typed call; the other classes' `004534f0` does nothing.
+        match slot_target(e, process, 0x464) {
+            UPDATE_3D_MODEL => typed_call!(
+                FAMILY,
+                0x008f_69e0,
+                super::actor_step::update_3d_model(e, Ptr::new(process), Ptr::new(actor))
+            ),
+            NOTHING_ONE_WORD => {}
+            _ => {
+                e.vcall(process, 0x464, &args![actor]);
+            }
+        }
         let process = process_of(e, actor);
         if flash_of(e, process) != 0 {
             let process = process_of(e, actor);
             let flash = flash_of(e, process);
-            e.call(0x009b_b080, &args![flash, time, actor]);
+            typed_call!(
+                FAMILY,
+                0x009b_b080,
+                super::actor_step::flash_update(e, Ptr::new(flash), time, Ptr::new(actor))
+            );
         }
     }
     if e.mem.u32(actor.wrapping_add(0x20)) != 0 {
@@ -697,7 +721,11 @@ pub fn non_player_step(e: &mut Engine, this: Ptr, time: f32, _unused: u32) {
     }
     let process = process_of(e, actor);
     if process != 0 && level_of(e, process) == 0 {
-        e.call(0x008f_ec10, &args![process, actor]);
+        typed_call!(
+            FAMILY,
+            0x008f_ec10,
+            super::actor_step::fade_update(e, Ptr::new(process), actor)
+        );
     }
 }
 

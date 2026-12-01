@@ -40,6 +40,7 @@ pub mod camera;
 pub mod compact;
 pub mod compound;
 pub mod compound_arrays;
+pub mod compound_build;
 pub mod fade;
 pub mod layout;
 mod par;
@@ -243,6 +244,24 @@ fn funcs() -> Vec<(u32, AbiFn)> {
         entry!(0x00a6_9940, camera::plane_new(Ptr) -> Ptr),
         entry!(0x00a6_9970, camera::plane_from_normal(Ptr, Ptr, f32) -> Ptr),
         entry!(0x00a6_99d0, camera::plane_through_points(Ptr, Ptr, Ptr, Ptr) -> Ptr),
+        // The camera's constructor and deleting destructor.
+        entry!(0x00a7_12f0, camera::camera_new(Ptr) -> Ptr),
+        entry!(0x00a7_0050, camera::camera_delete(Ptr, u32) -> Ptr),
+        // NiCullingProcess: its class, constructor, deleting destructor and both `Process` forms.
+        entry!(0x00a6_93f0, process::rtti() -> Ptr),
+        entry!(
+            0x00a6_9400,
+            process::process_new(Ptr<NiCullingProcess>, u32) -> Ptr
+        ),
+        entry!(0x00a6_9470, process::process_delete(Ptr, u32) -> Ptr),
+        entry!(
+            0x00a6_9570,
+            process::process_scene(Ptr<NiCullingProcess>, Ptr, Ptr<NiAVObject>, u32)
+        ),
+        entry!(
+            0x00a6_9640,
+            process::process_object(Ptr<NiCullingProcess>, Ptr<NiAVObject>)
+        ),
         // The scene graph's camera: its field of view, far distances (the base class's and the game's),
         // the port reset, the far plane moved by the frame rate, the camera under the first child.
         entry!(
@@ -293,5 +312,63 @@ fn funcs() -> Vec<(u32, AbiFn)> {
         entry!(0x00c4_a840, compound_arrays::planes_array_destroy(Ptr)),
         entry!(0x00c4_a8e0, compound_arrays::ops_array_destroy(Ptr)),
         entry!(0x00c4_a9c0, compound_arrays::clear(Ptr, bool)),
+        // The compound frustum's program built (the shadow scene node's portal frustums) and the
+        // plane set tests it runs.
+        entry!(
+            0x00c4_7a00,
+            compound_build::start_group_intersection(Ptr<BSCompoundFrustum>)
+        ),
+        entry!(
+            0x00c4_7a70,
+            compound_build::start_group_union(Ptr<BSCompoundFrustum>)
+        ),
+        entry!(
+            0x00c4_7ae0,
+            compound_build::end_group(Ptr<BSCompoundFrustum>)
+        ),
+        entry!(
+            0x00c4_8800,
+            compound_build::add_compound_frustum(Ptr<BSCompoundFrustum>, Ptr<BSCompoundFrustum>)
+        ),
+        entry!(
+            0x00c4_8a10,
+            compound_build::shift_ops(Ptr<BSCompoundFrustum>, i32, bool)
+        ),
+        entry!(
+            0x00c4_8b90,
+            compound_build::wrap_in_union(Ptr<BSCompoundFrustum>)
+        ),
+        entry!(
+            0x00c4_8ca0,
+            compound_build::wrap_in_intersection(Ptr<BSCompoundFrustum>)
+        ),
+        entry!(
+            0x00c4_8fe0,
+            compound_build::count_tests(Ptr<BSCompoundFrustum>) -> i32
+        ),
+        entry!(
+            0x00c4_9700,
+            compound_build::remove_empty_groups(Ptr<BSCompoundFrustum>)
+        ),
+        entry!(
+            0x00c4_a6e0,
+            compound_build::bound_in_planes(
+                Ptr<BSCompoundFrustum>,
+                Ptr<NiBound>,
+                Ptr<NiFrustumPlanes>,
+            ) -> bool
+        ),
+        entry!(
+            0x00c4_9f10,
+            compound_build::check_groups(Ptr<BSCompoundFrustum>)
+        ),
+        entry!(
+            0x00c4_a790,
+            compound_build::bound_past_occluder(
+                Ptr<BSCompoundFrustum>,
+                Ptr<NiBound>,
+                Ptr<NiFrustumPlanes>,
+            ) -> bool
+        ),
     ]
 }
