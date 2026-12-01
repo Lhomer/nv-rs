@@ -7,6 +7,32 @@ machinery runs.
 
 ## Resume here
 
+### Claude, 2026-12-01 (merge slaterain main ba5f9427..749458e8, 15 commits)
+
+**Status: see the merge commit.** D3D9 removal 3.1/3.2/4.1 (off by default), the AI movement chain
+and AI batch 5, Havok batches 5 and 6 and the constraint solver, scene batches 6 to 8, the player's
+per-frame update, auto aim and steps native, CI's Windows check over parallel jobs.
+- Conflicts: ci.yml (the fork's updater step kept beside upstream's shards), overridable.tsv (both
+  sides' rows), extend.rs (the fork's Stewie S0022.02 sites kept), ai/movement.rs (S0410 kept),
+  typed_ai_movement.rs (upstream moved `Actor::Move`'s test to typed_ai_move.rs; the fork's S0410
+  test moved with it).
+- Fork edits inside functions this merge made native, found by mapping every fork hunk in the
+  translated units to its function and checking for a native body (none left over):
+  S0221 (DeathAnimFix) in `ai::actor_step::pending_actions` (008ba600), S0329 (opposite movement
+  keys cancel) in `game_update::player::movement_key` (0093e860), S0016 (fixed keys with a pad) in
+  `game_update::controls::control_state` (00a24660); each with a Diff test with the row on (S0221's
+  fails without the re-apply).
+- `MobileObject::Move` (0092f260) is now an AI member; nv-rs's weighty combat registers over it
+  (`crates/host/src/movement.rs`), so `Actor::Move` calls it by address and it is listed in
+  typed_interface's KNOWN_TO_GO_BY_ADDRESS (as setup's 00873200). Cost: with weighty combat's hooks
+  installed the AI family goes by address (the translation) for the run; to keep the AI family
+  native, the player's move hook would need a seam inside the native `move_by` instead.
+- Checked: the fork's other hooked addresses in the new native code (FOV slider 0095de30, quick
+  loot 00573170, god mode 009526b0, dragged bodies, weapon prepare 00523150, smooth physics
+  drawing 00c65a80) are all called by address; mouse look is in the window layer, untouched.
+- **Next action:** Patrick: play with weighty combat on (mouse look, both FOV sliders, Stewie rows
+  above) and the physics self-test (`rail-amr`, `rail-lying`).
+
 ### Claude, 2026-12-01 (Patrick's 18:52 clip on a375261: the hitching rail blows the pose up)
 
 **Status: see the commit.** Root cause: a wall or box New Physics found by its casts was taken as
