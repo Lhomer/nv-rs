@@ -67,24 +67,34 @@ fn away(s: &Scenario) -> [f32; 2] {
 
 /// The phone's range's obstacles behind a target at `at` (`away` from the player, the floor at
 /// `floor`), each where the self-test placed it (`crate::phone_range::Piece::spot`: so far behind
-/// and to the right), as boxes about its size (the CI has no game files: a railing 2 m wide and
+/// and to the right), as boxes about its size (the CI has no game files: a hitching rail 2 m wide and
 /// 1 m high, a half wall 2 by 1.2 m, a table 1.4 by 0.8 by 0.8 m, a low wall 1.2 m wide and 0.45 m
 /// high).
 fn obstacle_boxes(at: V3, away: [f32; 2], floor: f32) -> Vec<(V3, V3)> {
     use crate::phone_range::Piece;
     let u = ragdoll_core::np_body::UNITS;
     let right = [away[1], -away[0]];
+    // Each piece's solids: (along the way, aside, depth, width, from, to) in metres about its spot.
+    // The railing is a hitching rail: a bar from 0.75 to 1 m up on two posts, open under it (a body
+    // lies under it and can stand with the bar through it: Patrick's 18:52 clip).
+    let solids = |piece: Piece| -> Vec<(f32, f32, f32, f32, f32, f32)> {
+        match piece {
+            Piece::Railing => vec![
+                (0.0, 0.0, 0.1, 2.0, 0.75, 1.0),
+                (0.0, -0.95, 0.1, 0.1, 0.0, 0.75),
+                (0.0, 0.95, 0.1, 0.1, 0.0, 0.75),
+            ],
+            Piece::HalfWall => vec![(0.0, 0.0, 0.25, 2.0, 0.0, 1.2)],
+            Piece::Table => vec![(0.0, 0.0, 0.8, 1.4, 0.0, 0.8)],
+            Piece::Low => vec![(0.0, 0.0, 0.4, 1.2, 0.0, 0.45)],
+        }
+    };
     Piece::ALL
         .iter()
-        .map(|&piece| {
+        .flat_map(|&piece| solids(piece).into_iter().map(move |s| (piece, s)))
+        .map(|(piece, (along, aside, depth, width, from, height))| {
             let (behind, side) = piece.spot();
-            // Depth, width, height (m).
-            let (depth, width, height) = match piece {
-                Piece::Railing => (0.1, 2.0, 1.0),
-                Piece::HalfWall => (0.25, 2.0, 1.2),
-                Piece::Table => (0.8, 1.4, 0.8),
-                Piece::Low => (0.4, 1.2, 0.45),
-            };
+            let (behind, side) = (behind + along, side + aside);
             let c = [
                 at[0] + (away[0] * behind + right[0] * side) * u,
                 at[1] + (away[1] * behind + right[1] * side) * u,
@@ -104,7 +114,7 @@ fn obstacle_boxes(at: V3, away: [f32; 2], floor: f32) -> Vec<(V3, V3)> {
             let lo = [
                 cs.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min),
                 cs.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min),
-                floor - 20.0,
+                if from > 0.0 { floor + from * u } else { floor - 20.0 },
             ];
             let hi = [
                 cs.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max),
@@ -318,6 +328,7 @@ fn replay(s: &Scenario) -> (Vec<String>, bool) {
             p.as_ref().is_some_and(|p| p.down && p.rise),
         );
         let drawn = p.as_ref().map(|p| p.drawn.clone()).unwrap_or_default();
+        let through = crate::physics_selftest::torso_crossed(&mut f.e, &drawn);
         frames.push(Frame {
             t,
             dt,
@@ -329,6 +340,7 @@ fn replay(s: &Scenario) -> (Vec<String>, bool) {
             hit: struck,
             rising: p.as_ref().is_some_and(|p| p.down && p.rise),
             down: p.as_ref().is_some_and(|p| p.down),
+            through,
             floor: rig_fixture::floor_at(f.reference()).unwrap_or(floor),
             owner: p.as_ref().map_or("animation", |p| p.owner),
             havok: p.as_ref().is_some_and(|p| p.handing.is_some()),

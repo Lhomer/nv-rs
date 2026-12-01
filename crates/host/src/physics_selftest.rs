@@ -20,7 +20,7 @@
 use crate::physics_checks::{self, Expect, Frame};
 use crate::physics_replay::Scenario;
 use engine::prelude::*;
-use ragdoll_core::flinch::{length, sub, V3};
+use ragdoll_core::flinch::{length, sub, M3, V3};
 use std::sync::Mutex;
 
 /// The self-test is asked for (`NV_PHYSICS_SELFTEST=1`).
@@ -36,6 +36,10 @@ pub enum Place {
     Slope,
     /// Uneven ground, as a trench's dirt (bumps of 12 to 60 units within a 1.4 m square).
     Uneven,
+    /// The phone range's own spot, its obstacles (the hitching rail among them) 0.55 to 1 m
+    /// behind the target (Patrick's 18:52 clip: "big issues as soon as the NPC gets near that
+    /// railing").
+    Rail,
 }
 
 /// Which way a hit comes: from the player (it falls away, face up) or from behind it (toward the
@@ -241,6 +245,28 @@ pub const PLANS: &[Plan] = &[
         acts: &[Act::Hit("Bip01 Spine1", AMR, From::Front)],
         expect: "rises",
         watch: 14.0,
+    },
+    // Patrick's 18:52 clip, by the range's hitching rail: an Anti-Materiel Rifle round throwing
+    // the body back against it (the pose blew up, the body went under the floor and later stood
+    // with the bar through it), and one on the body lying against it.
+    Plan {
+        name: "rail-amr",
+        place: Place::Rail,
+        acts: &[Act::Hit("Bip01 Spine1", AMR, From::Front)],
+        expect: "rises",
+        watch: 16.0,
+    },
+    Plan {
+        name: "rail-lying",
+        place: Place::Rail,
+        acts: &[
+            Act::Hit("Bip01 Spine2", HEAVY, From::Front),
+            Act::UntilDown(4.0),
+            Act::Wait(1.0),
+            Act::Hit("Bip01 Spine1", AMR, From::Front),
+        ],
+        expect: "rises",
+        watch: 18.0,
     },
 ];
 
@@ -516,6 +542,8 @@ fn begin(e: &mut Engine, player: u32, run: &mut Run) {
                 return;
             }
         }
+    } else if plan.place == Place::Rail {
+        // Where the range put it: its obstacles behind it, as the range has them.
     } else if let Some(to) = clear_of_obstacles(e, player, at) {
         // Flat: on clear ground, never by the phone range's obstacles stood behind the target
         // (Patrick's PC run on fcb591c: a railing a metre behind it, every body thrown back came
@@ -687,6 +715,7 @@ fn observe(e: &mut Engine, run: &mut Run, dt: f32) {
                 .unwrap_or(floor)
         })
         .collect();
+    let through = torso_crossed(e, &drawn);
     run.frames.push(Frame {
         t: run.t,
         dt,
@@ -695,6 +724,7 @@ fn observe(e: &mut Engine, run: &mut Run, dt: f32) {
         hit: std::mem::take(&mut run.struck),
         rising: w.as_ref().is_some_and(|w| w.down && w.rise),
         down: w.as_ref().is_some_and(|w| w.down),
+        through,
         floor,
         owner: w.as_ref().map_or("animation", |w| w.owner),
         havok: w.as_ref().is_some_and(|w| w.handing.is_some()),
@@ -702,6 +732,25 @@ fn observe(e: &mut Engine, run: &mut Run, dt: f32) {
         floor_load: w.as_ref().map_or(0.0, |w| w.floor_most),
         dead: crate::new_physics::is_dead(e, run.target),
     });
+}
+
+/// Whether the world's collision crosses the torso of `drawn` (a cast from the pelvis to the head
+/// meets it, game units): a body standing or rising with a rail's bar through it.
+pub(crate) fn torso_crossed(e: &mut Engine, drawn: &[(M3, V3)]) -> bool {
+    let m = crate::new_physics::model();
+    let (Some(p), Some(h)) = (
+        drawn.get(m.root).map(|b| b.1),
+        m.body("Bip01 Head").and_then(|b| drawn.get(b)).map(|b| b.1),
+    ) else {
+        return false;
+    };
+    let d = ragdoll_core::flinch::sub(h, p);
+    let l = ragdoll_core::flinch::length(d);
+    if l < 1.0 {
+        return false;
+    }
+    let dir = ragdoll_core::flinch::scale(d, 1.0 / l);
+    crate::active_ragdoll::cast_world(e, p, dir, l).is_some()
 }
 
 /// The scenario judged: its lines kept, its replay too.
@@ -751,6 +800,7 @@ fn judge(e: &mut Engine, run: &mut Run) {
             ];
         }
     }
+    replay.obstacles = plan.place == Place::Rail;
     if plan.place == Place::Uneven {
         if let Some(Some((_, h, grid))) = run.uneven {
             replay.bumps = [h, 100.0];
@@ -1156,11 +1206,14 @@ pub(super) mod tests {
             "rise-knockdown",
             "headshot-knockdown",
             "amr-standing",
+            "rail-amr",
+            "rail-lying",
         ] {
             assert!(names.contains(&n), "{n}");
         }
         assert!(PLANS.iter().any(|p| p.place == Place::Slope));
         assert!(PLANS.iter().any(|p| p.place == Place::Uneven));
+        assert!(PLANS.iter().any(|p| p.place == Place::Rail));
         for p in PLANS {
             assert!(matches!(p.expect, "stays" | "rises" | "dies"), "{}", p.name);
             assert!(

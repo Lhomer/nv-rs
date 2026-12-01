@@ -26,6 +26,9 @@ pub struct Frame {
     pub rising: bool,
     /// New Physics has it downed (its downed controller: lying, settling, rising).
     pub down: bool,
+    /// The world's collision crosses the torso (a cast from the pelvis to the head meets it): a
+    /// body risen with a rail's bar through it (Patrick's 18:52 clip).
+    pub through: bool,
     /// Who has the body (`crate::new_physics::Watch::owner`; `animation` once let go).
     pub owner: &'static str,
     /// Waiting for, or handed to, the game's ragdoll.
@@ -144,6 +147,14 @@ pub const THROWN_HIT: f32 = 300.0;
 pub const THROWN_SPEED: f32 = 1.5;
 pub const THROWN_WITHIN: f32 = 0.3;
 pub const THROWN_DOWN: f32 = 1.2;
+/// Each rise stands (upright) within this long of its start (s), unless a hit of at least
+/// [`LIGHT_HIT`] knocks it down again on the way (Patrick's rule: up to 5 s to rise; his 18:52 clip
+/// rose for 7.08 s on New Physics' own).
+pub const RISE_MOST: f32 = 5.0;
+/// Once Delirium has had the body, New Physics' own may carry it down at most this long at a time
+/// (s): a refusal's frames, never the body left to it (Patrick's 18:52 clip: three retakes used by
+/// the rail, New Physics kept it for 30 s).
+pub const NP_DOWN_MOST: f32 = 0.5;
 
 /// The pelvis over the floor (game units) and the torso's lean from upright (degrees) of a pose.
 pub fn stance(drawn: &[(M3, V3)], floor: f32) -> Option<(f32, f32)> {
@@ -678,6 +689,82 @@ pub fn judge(
             None => format!("{heavy} heavy hit(s) standing, each thrown back and down"),
         },
         Where::Pc,
+    );
+    // Each rise stands within [`RISE_MOST`] of its start (a heavy hit on the way begins it again).
+    let mut slow: Option<(f32, Option<f32>)> = None;
+    let mut started: Option<f32> = None;
+    for (i, f) in frames.iter().enumerate() {
+        if f.hit >= LIGHT_HIT {
+            started = None;
+        }
+        let was = i > 0 && frames[i - 1].rising;
+        if f.rising && !was && started.is_none() {
+            started = Some(f.t);
+        }
+        if let Some(t0) = started {
+            let up = stance(&f.drawn, f.floor).is_some_and(|(p, l)| upright(p, l));
+            if up && !f.down {
+                if f.t - t0 > RISE_MOST {
+                    slow.get_or_insert((t0, Some(f.t - t0)));
+                }
+                started = None;
+            } else if f.t - t0 > RISE_MOST + 1e-3 && !f.drawn.is_empty() {
+                slow.get_or_insert((t0, None));
+                started = None;
+            }
+        }
+    }
+    check(
+        "each rise stands within 5 s",
+        slow.is_none(),
+        match slow {
+            Some((t0, Some(d))) => format!("a rise from {t0:.1} s stood after {d:.1} s (at most {RISE_MOST:.0})"),
+            Some((t0, None)) => format!("a rise from {t0:.1} s not standing {RISE_MOST:.0} s on"),
+            None => format!("every rise stood within {RISE_MOST:.0} s"),
+        },
+        Where::Both,
+    );
+    // Once Delirium has had the body, New Physics' own never keeps it down.
+    let mut np_down = (0.0f32, 0.0f32);
+    if let Some(h) = frames.iter().position(|f| f.owner.starts_with("delirium")) {
+        let mut run = 0.0f32;
+        for f in &frames[h..] {
+            if f.down && f.owner == "new physics" && !f.dead {
+                run += f.dt;
+                if run > np_down.0 {
+                    np_down = (run, f.t);
+                }
+            } else {
+                run = 0.0;
+            }
+        }
+    }
+    check(
+        "Delirium keeps the body",
+        np_down.0 <= NP_DOWN_MOST,
+        if np_down.0 > 0.0 {
+            format!(
+                "down on New Physics' own at most {:.2} s (to {:.1} s; at most {NP_DOWN_MOST:.1})",
+                np_down.0, np_down.1
+            )
+        } else {
+            "never down on New Physics' own once Delirium had it".into()
+        },
+        Where::Both,
+    );
+    // Never up (rising or standing) with the world through its torso.
+    let through = frames
+        .iter()
+        .find(|f| f.through && !f.dead && (f.rising || !f.down))
+        .map(|f| f.t);
+    check(
+        "never up through the world",
+        through.is_none(),
+        match through {
+            Some(t) => format!("the world's collision through its torso at {t:.2} s, rising or standing"),
+            None => "never rising or standing through the world".into(),
+        },
+        Where::Both,
     );
     // Down again of its own: lying again with no hit just before.
     let mut last_hit = f32::NEG_INFINITY;

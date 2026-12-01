@@ -328,6 +328,33 @@ pub fn synthetic() -> Vec<Scenario> {
             vec![(60, "Bip01 Spine1", 355.7, back)],
             None,
         ),
+        // Patrick's 18:52 clip, acted by the self-test's plans of their names: an Anti-Materiel
+        // Rifle round throwing the body back against the hitching rail, and one on it lying there.
+        Scenario {
+            obstacles: true,
+            ..s(
+                "rail-amr",
+                "rises",
+                16.0,
+                [0.0; 2],
+                vec![(60, "Bip01 Spine1", 355.7, back)],
+                None,
+            )
+        },
+        Scenario {
+            obstacles: true,
+            ..s(
+                "rail-lying",
+                "rises",
+                18.0,
+                [0.0; 2],
+                vec![
+                    (60, "Bip01 Spine2", 160.0, back),
+                    (300, "Bip01 Spine1", 355.7, back),
+                ],
+                None,
+            )
+        },
         Scenario {
             obstacles: true,
             ..s(
