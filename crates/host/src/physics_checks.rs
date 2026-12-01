@@ -755,7 +755,11 @@ pub fn judge(
     // Never up (rising or standing) with the world through its torso.
     let through = frames
         .iter()
-        .find(|f| f.through && !f.dead && (f.rising || !f.down))
+        .find(|f| {
+            let standing = !f.down
+                && stance(&f.drawn, f.floor).is_some_and(|(p, l)| upright(p, l));
+            f.through && !f.dead && (f.rising || standing)
+        })
         .map(|f| f.t);
     check(
         "never up through the world",

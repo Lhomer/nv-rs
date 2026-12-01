@@ -556,6 +556,20 @@ pub(crate) fn np_is_the_body(slot: &Slot) -> bool {
 /// A pose of Delirium's that moved more than this in a frame (game units) is not drawn.
 pub(crate) const POSE_JUMP: f32 = 25.0;
 
+/// A pose of Delirium's whose pelvis is more than this under the ground under it (game units) is
+/// not drawn: pressed against the hitching rail by an Anti-Materiel Rifle round, Delirium's body
+/// sank a few units a frame, never a jump, to 36 and then 664 units under the floor, and New
+/// Physics was left with it there (Patrick's 18:52 clip).
+pub(crate) const UNDER_GROUND: f32 = 12.0;
+
+/// Why `drawn`'s pelvis is wrong against the ground at `ground` (game units): more than
+/// [`UNDER_GROUND`] under it.
+pub(crate) fn under_ground(drawn: &[(M3, V3)], ground: f32) -> Option<String> {
+    let pelvis = drawn.get(crate::new_physics::model().root)?.1;
+    let under = ground - pelvis[2];
+    (under > UNDER_GROUND).then(|| format!("the pelvis {under:.0} units under the ground"))
+}
+
 /// What is drawn of a body Delirium has had turns each joint at most this fast (rad/s) and moves
 /// its root at most this fast (m/s) ([`continuous`]).
 pub(crate) const TURN_RATE: f32 = 12.0;
@@ -2014,6 +2028,8 @@ pub(crate) fn frame_for(
     } else {
         &np.floors
     };
+    // Kept for the pose's check against the ground once the frame is stepped.
+    let floor_planes: Vec<Plane> = floors.to_vec();
     // The ground as the game's collision has it, cast as one height field around the pelvis (cast
     // again as the body moves on): Patrick's 15:30 clip, heels sinking into uneven ground and a
     // leg into a rock step, each body's floor a square of its own at its own height.
@@ -2145,7 +2161,12 @@ pub(crate) fn frame_for(
     // Never a body flung away. A jump of a frame or two is held at the last right pose (Patrick's
     // 15:30 log: one knee's 30-unit frame refused the body mid-stagger, and the new agent made
     // from that pose went over like a board); only one that goes on refuses it.
-    if let Some(why) = pose_wrong(&drawn, &d.last, d.origin, dt) {
+    let ground = drawn
+        .get(m.root)
+        .map(|p| floor_guess(&floor_planes, [p.1[0], p.1[1]], floor));
+    if let Some(why) = pose_wrong(&drawn, &d.last, d.origin, dt)
+        .or_else(|| ground.and_then(|g| under_ground(&drawn, g)))
+    {
         if d.glitch < GLITCHES && !d.last.is_empty() {
             d.glitch += 1;
             note_event(format!(

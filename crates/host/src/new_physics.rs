@@ -108,6 +108,13 @@ struct NpActor {
     /// Downed: its downed clock when its settle last began (0 as it went down; its rises given
     /// up, then), and that clock last frame (one going back is a fresh knockdown).
     rest_from: f32,
+    /// Seconds before the next rescue may be made ([`RESCUE_AGAIN`]).
+    rescue_wait: f32,
+    /// Downed and kept from its rise by what is over it: how long it has slid out so far (s), the
+    /// way out (flat, unit), and the time to its next push (s).
+    slide_for: f32,
+    slide_dir: V3,
+    slide_kick: f32,
     down_last: f32,
     fired: f32,
     /// Waiting for the main thread to hand it to the game's ragdoll (the reason: "steps",
@@ -806,6 +813,10 @@ pub fn claim(e: &mut Engine, actor: u32) -> bool {
             fails: 0,
             still_for: 0.0,
             rest_from: 0.0,
+            rescue_wait: 0.0,
+            slide_for: 0.0,
+            slide_dir: [0.0; 3],
+            slide_kick: 0.0,
             down_last: 0.0,
             fired: 0.0,
             handing: None,
@@ -1099,6 +1110,38 @@ fn strike(
             Some(np) => np.hit(b, point, impulse),
             None => a.pending.push((b, point, impulse)),
         }
+    }
+    knocked_down_again(a, p);
+}
+
+/// A hit of `p` N s on a body New Physics' own downed controller has (lying, settling or rising,
+/// no Delirium body: Delirium's knockdowns are its own, `crate::delirium_np`): at the knockdown
+/// threshold or past it, down afresh, its settle and its rise from the start. Patrick's 18:52 clip:
+/// an Anti-Materiel Rifle round mid-rise kept its "stand" and stood, another landed as "stood".
+fn knocked_down_again(a: &mut NpActor, p: f32) {
+    if a.dl.body.is_some() {
+        return;
+    }
+    let Some(np) = a.np.as_mut() else {
+        return;
+    };
+    if np.down.is_none() {
+        return;
+    }
+    let t = crate::gunplay::tuning();
+    let topple = ragdoll_core::knock::topple_speed(
+        ragdoll_core::knock::Body::Human,
+        1.0,
+        t.knockdown_threshold,
+    );
+    let speed = p / model().mass * t.hit_force.max(0) as f32 / 100.0;
+    if speed >= topple {
+        np.knock_down("knocked down again");
+        note_event(format!(
+            "{:08X}: [np down] a hit past the knockdown threshold ({speed:.2} of {topple:.2} m/s) \
+             on a body down or rising: down afresh, its settle and its rise from the start",
+            a.id
+        ));
     }
 }
 
@@ -1470,6 +1513,54 @@ pub fn apply(e: &mut Engine) {
             }
         }
         np.edges.extend(a.boxes.iter().copied());
+        // A body Delirium has had is never left broken: under the ground under it or far from its
+        // actor, it is put back on its animation (where the actor stands) and knocked down from
+        // there; kept by New Physics after Delirium's retakes were used, Delirium takes it again.
+        // Patrick's 18:52 clip: by the hitching rail Delirium's pose sank 664 units under the
+        // floor, its retakes were used, and New Physics kept it there and then rose on its own.
+        a.rescue_wait = (a.rescue_wait - dt).max(0.0);
+        if a.dl.had && a.handing.is_none() && a.rescue_wait <= 0.0 && !is_dead(e, a.actor) {
+            let pelvis = a.drawn.get(model().root).map(|b| b.1);
+            let broken = pelvis.and_then(|p| {
+                let top = p[2].max(reference[2]);
+                let ground = crate::active_ragdoll::floor_under(e, [p[0], p[1], top]).unwrap_or(floor);
+                let under = ground - p[2];
+                let far = length([p[0] - reference[0], p[1] - reference[1], 0.0]);
+                if under > RESCUE_UNDER {
+                    Some(format!("the pelvis {under:.0} units under the ground"))
+                } else if far > RESCUE_FAR {
+                    Some(format!("the pelvis {far:.0} units from its actor"))
+                } else {
+                    None
+                }
+            });
+            let kept = a.dl.body.is_none() && a.dl.retakes > crate::delirium_np::RETAKES;
+            if broken.is_some() || kept {
+                if broken.is_some() {
+                    let still = vec![([0.0f32; 3], [0.0f32; 3]); anim.len()];
+                    crate::delirium_np::put_on(np, &anim, &still);
+                    np.knock_down("rebuilt from its animation");
+                    a.drawn = anim.clone();
+                }
+                a.dl.body = None;
+                a.dl.retakes = 0;
+                a.dl.again = true;
+                a.dl.tried = false;
+                a.dl.back = false;
+                a.rescue_wait = RESCUE_AGAIN;
+                note_event(format!(
+                    "{:08X}: [np rescue] {}: Delirium takes it again{} (never left to New \
+                     Physics' own)",
+                    a.id,
+                    broken.as_deref().unwrap_or("Delirium's retakes used"),
+                    if broken.is_some() {
+                        ", from its animation where the actor stands, knocked down"
+                    } else {
+                        " from New Physics' pose"
+                    }
+                ));
+            }
+        }
         // Where Delirium runs, a human's frame is Delirium's for the whole fall, until it is back
         // upright and still (`crate::delirium_np`).
         let via_delirium = if crate::delirium_np::running() {
@@ -3460,6 +3551,12 @@ pub const DOWN_SPREAD: f32 = 0.6;
 pub const DOWN_TRIES: u32 = 3;
 /// After a rise gives up, the AI waits this long before it tries again (s).
 pub const RISE_AGAIN: f32 = 1.0;
+/// A body Delirium has had is rescued ([`RESCUE_AGAIN`] apart at most) when its drawn pelvis is
+/// more than [`RESCUE_UNDER`] under the ground under it or [`RESCUE_FAR`] from its actor (game
+/// units, flat).
+pub const RESCUE_UNDER: f32 = 20.0;
+pub const RESCUE_FAR: f32 = 300.0;
+pub const RESCUE_AGAIN: f32 = 2.0;
 /// A body Delirium has had lies this long (s) before its rise, from going down and again after
 /// its rises are given up (Patrick's rule: settle 3 s, then up to 5 s to rise; his 12:13 clips
 /// rose 1.5 s after an Anti-Materiel Rifle knockdown, and 0.01 s after each give-up).
@@ -3670,6 +3767,7 @@ fn downed(e: &mut Engine, a: &mut NpActor, dt: f32) -> bool {
     if since < a.down_last {
         a.rest_from = 0.0;
         a.fails = 0;
+        a.slide_for = 0.0;
     }
     a.down_last = since;
     let resting = a.dl.had && since - a.rest_from < DL_SETTLE;
@@ -3695,6 +3793,43 @@ fn downed(e: &mut Engine, a: &mut NpActor, dt: f32) -> bool {
     } else {
         "wait"
     };
+    // A rise about to begin under something (a rail's bar, a table): the body slides out from
+    // under it first, the shortest way to room over its pelvis and chest, for at most
+    // [`SLIDE_MOST`]; risen under it, Patrick's 18:52 clip stood with the bar through its middle.
+    let choice = if choice == "stand" && !np.rise && a.slide_for < SLIDE_MOST {
+        match way_out(e, &a.drawn, reading.stand_height * ragdoll_core::np_body::UNITS) {
+            Some(Some(dir)) => {
+                if a.choice != "slide" {
+                    a.slide_kick = 0.0;
+                }
+                a.slide_dir = dir;
+                "slide"
+            }
+            _ => "stand",
+        }
+    } else {
+        choice
+    };
+    if choice == "slide" {
+        a.slide_for += dt;
+        a.slide_kick -= dt;
+        match a.dl.body.as_mut() {
+            Some(d) => {
+                if a.slide_kick <= 0.0 {
+                    a.slide_kick = SLIDE_KICK_EVERY;
+                    let _ = d.kick(scale(a.slide_dir, SLIDE_KICK));
+                }
+            }
+            None => {
+                let by = scale(a.slide_dir, SLIDE_SPEED * dt);
+                for st in np.states.iter_mut() {
+                    st.x = add(st.x, by);
+                }
+            }
+        }
+    } else if choice != "stand" {
+        a.slide_for = 0.0;
+    }
     if choice == "fire" {
         a.fired += dt;
         crate::one_hand::set(a.actor, DOWN_SPREAD);
@@ -3730,6 +3865,57 @@ fn downed(e: &mut Engine, a: &mut NpActor, dt: f32) -> bool {
     a.choice_for += dt;
     choice == "give up"
 }
+
+/// Sliding out from under something before a rise: at most this long (s); a Delirium body pushed
+/// this fast (m/s) every [`SLIDE_KICK_EVERY`] (s), New Physics' own moved this fast (m/s).
+pub const SLIDE_MOST: f32 = 2.0;
+pub const SLIDE_KICK: f32 = 0.7;
+pub const SLIDE_KICK_EVERY: f32 = 0.2;
+pub const SLIDE_SPEED: f32 = 0.4;
+
+/// Whether a body lying as `drawn` (game units) has room over it to rise (`stand`: its pelvis's
+/// standing height, game units): none if it has, else the shortest way out (flat, unit) to room
+/// over its pelvis and chest within [`WAY_OUT_MOST`] (`Some(None)`: blocked, no way out found: it
+/// rises all the same).
+fn way_out(e: &mut Engine, drawn: &[(M3, V3)], stand: f32) -> Option<Option<V3>> {
+    let m = model();
+    let pelvis = drawn.get(m.root)?.1;
+    let chest = m.body("Bip01 Spine2").and_then(|b| drawn.get(b))?.1;
+    let ground = crate::active_ragdoll::floor_under(e, [pelvis[0], pelvis[1], pelvis[2] + 20.0])
+        .unwrap_or(pelvis[2] - 10.0);
+    // Room over a point: nothing from a hand over the ground to a standing head's height.
+    let tall = stand * HEAD_OVER_PELVIS;
+    let mut room = |e: &mut Engine, at: V3| {
+        crate::active_ragdoll::cast_world(
+            e,
+            [at[0], at[1], ground + ROOM_FROM],
+            [0.0, 0.0, 1.0],
+            tall - ROOM_FROM,
+        )
+        .is_none()
+    };
+    if room(e, pelvis) && room(e, chest) {
+        return None;
+    }
+    for reach in [20.0f32, 40.0, WAY_OUT_MOST] {
+        for k in 0..8 {
+            let a = k as f32 * std::f32::consts::FRAC_PI_4;
+            let dir = [a.cos(), a.sin(), 0.0];
+            let off = scale(dir, reach);
+            if room(e, add(pelvis, off)) && room(e, add(chest, off)) {
+                return Some(Some(dir));
+            }
+        }
+    }
+    Some(None)
+}
+
+/// [`way_out`]'s figures: a standing head over the ground (share of the pelvis's standing
+/// height), the cast's start over the ground (game units), the farthest way out tried (game
+/// units).
+const HEAD_OVER_PELVIS: f32 = 1.85;
+const ROOM_FROM: f32 = 8.0;
+const WAY_OUT_MOST: f32 = 60.0;
 
 /// A reaction's summary when New Physics lets go of an actor.
 /// Stood, or stepped N (the catching steps since the open hit).
