@@ -7,6 +7,28 @@ machinery runs.
 
 ## Resume here
 
+### Claude, 2026-12-02 (merge slaterain main 749458e8..3d79d2db, 9 commits)
+
+**Status: see the merge commit.** Scene batches 9 and 10, D3D9 removal 4.2 (off by default),
+animation batch 8 (bone transforms, the accumulation root's blend), game update batch 5 (the
+script runner's block handlers), AI batch 6 (the high-process actors' per-frame update), smoother
+cell borders and borders in steps (off by default), native drawing on by default.
+- One conflict: actor_p2.rs's `Actor::RestoreActionPoints` (upstream's x87 product with the fork's
+  Stewie S0019 start item).
+- Fork edits inside functions this merge made native (the same hunk-to-function map as last time):
+  S0019 (AP regeneration modifiers with no weapon: the fists) in
+  `ai::actor_update::restore_action_points` (0088b660), with a Diff test with the row on. 005ca510
+  matched only by place (the S0213 lock command helper sits after it; its caller 005cbf80 is not
+  native).
+- `MobileObject::Move` stays called by address in the new AI code (weighty combat's hook); no new
+  native code names a fork row of overridable.tsv. Native drawing (`NV_NATIVE_DRAW`, on where wgpu
+  draws alone) only replaces the D3D9 device calls, where the fork has no hook: the Record button
+  copies the back buffer at present, the FOV sliders and the pause menu's graphics options set
+  the game's settings and hook engine functions by address (0095de30, 007cc6e0), smooth physics
+  drawing (00c65a80) is called by address.
+- **Next action:** Patrick: play with native drawing on (the default) and weighty combat; the
+  physics self-test (`rail-amr`, `rail-lying`).
+
 ### Claude, 2026-12-01 (merge slaterain main ba5f9427..749458e8, 15 commits)
 
 **Status: see the merge commit.** D3D9 removal 3.1/3.2/4.1 (off by default), the AI movement chain
