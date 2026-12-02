@@ -87,6 +87,7 @@ pub static FIXES: &[Fix] = &[
     crate::direct_files::FIX,
     DRAW_THREAD,
     HAVOK_REF_COUNTS,
+    GRID_STEPS,
 ];
 
 /// The IO manager's wait for queued loads (`00c3dfa0`: main at a cell border, a load, a save) sleeps
@@ -114,9 +115,10 @@ fn install_io_wait(e: &mut Engine) {
 /// `iPostProcessMilliseconds` (5 ms), the clock
 /// looked at only after each one. While the loaders are busy (running across cell borders) both
 /// use their whole 5 ms frame after frame. With the row both get [`LOAD_STEPS_MS`] in play (the IO
-/// manager's mode 6); the game's own waits for loads and the loading screens keep the game's
-/// limits. Only while loads are in flight: with the loaders idle the game's own limits come back, so
-/// anything left over is finished. A player's own `iPostProcessMilliseconds` line in `Fallout.ini` or `FalloutPrefs.ini`
+/// manager's mode 6), whatever the IO manager's count of loads says (it reads 0 right after a cell
+/// border, when the new references wait for the walk and their finishes wait in the queue: neither
+/// is in that count); the game's own waits for loads and the loading screens keep the game's
+/// limits. A player's own `iPostProcessMilliseconds` line in `Fallout.ini` or `FalloutPrefs.ini`
 /// wins for the second. The same work in the same order, spread over more frames.
 pub const LOAD_STEPS: Fix = Fix {
     name: "loads finished in small steps",
@@ -609,6 +611,24 @@ fn install_havok_ref_counts(e: &mut Engine) {
     engine::units::havok_sdk::hkreferencedobject::lock_free_turn_on(e);
 }
 
+/// Cell borders in steps (OFF in every preset, [`OFF_IN_EVERY_PRESET`], until its in-game check): at a grid shift in
+/// play, the new cells' references are attached and their models queued (`0054bcf0`, with the buffer entry and the 3D
+/// update: `TES::GridArrayLoad`'s second loop) over the next frames, two cells a frame at the start of the frame's grid
+/// update, in the exe's order, instead of all in the shift's frame (about 5 ms of it in the cellb runs). The same calls
+/// with the same arguments; the cells stay loaded (load state 5) meanwhile; a save, a load, the next grid load and the
+/// grid's attach or detach finish them first (`engine::units::fallout_shared::tes`, "cell borders in steps").
+pub const GRID_STEPS: Fix = Fix {
+    name: "cell borders in steps",
+    env: "NV_GRID_STEPS",
+    addresses: &[],
+    summary: "off in every preset until checked: at a cell border the new cells' objects are brought into the world over the next few frames, two cells a frame, so the border frame does less at once",
+    install: install_grid_steps,
+};
+
+fn install_grid_steps(e: &mut Engine) {
+    engine::units::fallout_shared::tes::grid_steps_turn_on(e);
+}
+
 /// UI Organizer built in (`crates/uio`, parts 1 and 2): its lists (`Data\uio\supported.txt` and
 /// `Data\uio\public\*.txt`) put UI mods' additions into the menus, in memory, and every menu file
 /// is read through UIO's reader and parsed by its own XML parser. It changes how every menu file
@@ -684,7 +704,7 @@ fn install_nothing(_: &mut Engine) {}
 
 /// Rows that are off in every preset until the maintainer turns them on: only their own variable or `Fallout.ini`
 /// line turns them on.
-pub const OFF_IN_EVERY_PRESET: &[&str] = &[DRAW_THREAD.env, HAVOK_REF_COUNTS.env];
+pub const OFF_IN_EVERY_PRESET: &[&str] = &[DRAW_THREAD.env, HAVOK_REF_COUNTS.env, GRID_STEPS.env];
 
 /// The rows that register nothing at an exe address: the menu limit paces the uncapped step;
 /// the extender's rows set flags `crates/nvse` reads.
@@ -713,6 +733,7 @@ const NO_ADDRESS: &[&str] = &[
     DEAD_LIGHTS.name,
     THREAD_HEAP.name,
     DRAW_THREAD.name,
+    GRID_STEPS.name,
 ];
 
 /// Menus' frames a second at most when nothing says otherwise (the maintainer, 2026-11-07).

@@ -5,8 +5,8 @@
 //! (`NiPSysModifierBoolCtlr::Update` with `NiPSysModifierActiveCtlr::SetTargetBoolValue`).
 //!
 //! **Floats.** The update keeps differences and sums in x87 registers between float stores, so each
-//! function is written once over [`Real`] and run at the thread's precision (`f32` on main, `f64` on
-//! the AI threads), the stores rounding to a float; the counts are chopped from the register value as
+//! function is written once over [`Real`] and run at the thread's precision (`Main24`, engine-core's x87 steps, on
+//! main; `f64` on the AI threads), the stores rounding to a float; the counts are chopped from the register value as
 //! the exe's `FISTP` under a truncating control word does. Floats the exe only moves through the x87
 //! are copied with a signalling NaN quieted ([`quiet`]).
 
@@ -17,7 +17,7 @@ use super::data::{low16, quiet};
 use super::main24::Main24;
 use super::{NiTimeController, FAMILY};
 use crate::native::{float_precision, Real};
-use crate::{anim_keys, animation, draw_f, slot_target};
+use crate::{anim_keys, animation, draw_f, scene, slot_target};
 use engine_core::ptr::Ptr;
 use engine_core::typed::leaf;
 use engine_core::x87::fistp_chop;
@@ -345,12 +345,13 @@ pub fn birth_rate_interpolator(e: &mut Engine, this: Ptr) -> u32 {
     if index == e.global::<u8>(INVALID_BLEND_INDEX) {
         return 0;
     }
-    e.call(BLEND_GET_INTERPOLATOR, &args![blend, u32::from(index)])
-        .u32()
+    typed_call!(
+        scene::FAMILY,
+        0x0049_5d50,
+        scene::helpers::blend_interpolator_at(e, Ptr::new(blend), index)
+    )
+    .addr()
 }
-
-/// `NiBlendInterpolator::GetInterpolator` (`00495d50`, `thiscall`, the index word).
-const BLEND_GET_INTERPOLATOR: u32 = 0x0049_5d50;
 
 // Typed from 00c1c2f0
 /// `NiPSysEmitterCtlr::GetRTTI`: the class's `NiRTTI` record.

@@ -19,6 +19,30 @@ use engine_core::typed::{MAIN_THREAD, OTHER_THREADS};
 use engine_typed::particles::{self, modifiers, system};
 use engine_typed::{culling, dispatch, pathing};
 
+/// The scene family's maths and shared helpers this file's code calls typed (scene lane batch 10): by
+/// address to their translations here (`typed_dispatch`'s `scene_helpers` Diffs run them).
+const SCENE_HELPERS: &[u32] = &[
+    0x004b_46a0,
+    0x004b_3ae0,
+    0x004b_3ab0,
+    0x0076_b610,
+    0x004f_9bf0,
+    0x0056_c7f0,
+    0x0055_9a40,
+    0x0066_b0d0,
+    0x00a7_b850,
+    0x0049_5d50,
+    0x00a8_9af0,
+    0x0076_1540,
+    0x0040_4eb0,
+    0x0040_4ee0,
+    0x0040_4f70,
+    0x004b_c320,
+    0x0056_f930,
+    0x00a5_bdd0,
+    0x00b0_8af0,
+];
+
 #[path = "typed_particles/emission.rs"]
 mod emission;
 
@@ -441,6 +465,7 @@ impl Common for Diff {
 /// [`Common`]'s families but dispatch and culling, and the rest it adds.
 fn families(d: Diff) -> Diff {
     d.family(&particles::PARTICLES)
+        .goes_by_address(crate::SCENE_HELPERS)
         .family(&pathing::PATHING)
         .family(&leaf::LEAVES)
         // The square root, and `DontDoUpdate` (the animation family's, which these tests leave out).
@@ -791,7 +816,9 @@ fn particles_grow_fade() {
 #[test]
 fn particles_bound_update() {
     // The count (60 makes the step's limit 2); the skip (-1 sets it from the capacity); the update
-    // count; plain, mesh or strip data; the particles' floats.
+    // count; plain, mesh or strip data; the particles' floats. The data's `GetRTTI` a stand-in
+    // answering the chain, or its own body (00c24e90, answered in place) whose record's base is the
+    // asked one.
     for base in BY_THREAD {
         Diff::new(entry!(
             0x00c2_df20,
@@ -806,6 +833,7 @@ fn particles_bound_update() {
                 Input::Of(&[0, MESH_PSYS_DATA_RTTI, STRIP_PSYS_DATA_RTTI]),
             ],
             &P3,
+            &[Input::Flag],
         ]))
         .max_cases(256)
         .setup(|e, case| {
@@ -815,6 +843,10 @@ fn particles_bound_update() {
             // The data's RTTI chain: its own record, whose base is the asked one (none for plain data).
             let chain = block(e, 8, &[0x0120_2558, case.word(3)]);
             set_answer(e, d, chain);
+            if case.word(7) != 0 {
+                set_slot(e, d, 8, 0x00c2_4e90);
+                words(e, 0x0120_2558, &[0x0120_2600, case.word(3)]);
+            }
             let s = particle_system(e, case, d, &[], 4);
             let m = modifier(e, 0x20, s);
             let skip = case.word(1) as u16;

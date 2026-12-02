@@ -1592,6 +1592,19 @@ fn run_thread(engine: SendEngine, world: &'static World, i: usize, start: u32, p
     world.kernel.unlock();
 }
 
+/// The function a call at `addr` reaches on this engine: what is registered there, or, for a function
+/// real threads wrapped in a lock, the function behind the wrapper: the kernel lock's ([`locked_call`],
+/// what the threads' start wraps) or the device lock's ([`device_call`], what a device function
+/// registered after the start gets, as the game's device's are). `None` when nothing plain is
+/// registered there. (The layer's test of its own create slots, REVIEW-1303 low 3.)
+pub fn registered_behind_lock(e: &Engine, addr: u32) -> Option<AbiFn> {
+    let f = e.registered_fn(addr)?;
+    if crate::abi::same_fn(f, locked_call) || crate::abi::same_fn(f, device_call) {
+        return e.real.as_ref()?.locked.device(addr);
+    }
+    Some(f)
+}
+
 /// A platform function under the kernel lock: the one registered at the called address
 /// ([`Ctx::locked`]), with the thread's last-error code in the kernel table while it runs.
 fn locked_call(e: &mut Engine, args: &[u32]) -> Ret {
@@ -1707,6 +1720,18 @@ pub fn device_guard(e: &Engine) -> Option<DeviceGuard> {
     let world = e.real.as_ref()?.world;
     world.device.lock(world);
     Some(DeviceGuard(world, std::marker::PhantomData))
+}
+
+/// The device lock for a call that stands in for one of the device's own functions (the native
+/// resources' creations, counts, locks, unlocks and descriptions, `native_draw`'s `Resources`),
+/// held until the guard drops, taken as [`device_call`] takes it for the function it replaces
+/// (REVIEW-1319 low 3): inside a world-draw half the half's hold is taken, or given up when another
+/// thread waits for the lock ([`direct_hold`]), and a suspended thread parks before it takes the
+/// lock (not while it holds it). So a waiting thread (an IO or loading thread's device call) gets
+/// the lock between main's calls as it did at the old slots. `None` without real threads.
+pub fn device_call_guard(e: &Engine) -> Option<DeviceGuard> {
+    let world = e.real.as_ref()?.world;
+    Some(device_call_lock(e, world))
 }
 
 /// Runs `f`, pure work inside a kernel-locked platform function that reaches no platform state
