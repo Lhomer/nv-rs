@@ -7,6 +7,22 @@ machinery runs.
 
 ## Resume here
 
+### Claude, 2026-12-02 (merge slaterain main 3d79d2db..1e6d3d83, 4 commits)
+
+**Status: see the merge commit.** Border loads' catch-up (grid steps still off), native drawing's
+report lines only when asked for, the half-loaded actor's level change row running
+`MobileObject::LoadGame` (00932a00) itself (the crash walking east of Goodsprings), main CI's test
+fixes.
+- One conflict: overridable.tsv (the fork's weighty combat rows kept beside upstream's new count
+  for 00932a00). Nothing to re-apply: no fork-edited function became native.
+- The level change row (`crates/host/src/half_loaded_move.rs`, untouched by the fork) hooks the four
+  level changes, `LoadGame`, `InitLoadGame` and the second pass; no fork code registers at any of
+  them. Weighty combat's `MobileObject::Move` (0092f260) is another function, still called by
+  address. The border code's new calls to fork-hooked addresses (the cell attach 00453dc0) go by
+  address.
+- **Next action:** Patrick: load saves, walk across cell borders with downed and dead bodies
+  around, and the physics self-test.
+
 ### Claude, 2026-12-02 (merge slaterain main 749458e8..3d79d2db, 9 commits)
 
 **Status: see the merge commit.** Scene batches 9 and 10, D3D9 removal 4.2 (off by default),
