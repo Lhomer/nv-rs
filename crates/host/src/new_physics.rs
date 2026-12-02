@@ -211,6 +211,11 @@ struct NpActor {
     /// The blend's length (s): [`RELEASE_FOR`], or [`BLOCKED_RELEASE_FOR`] for a body the actor
     /// cannot reach.
     release_for: f32,
+    /// How far New Physics' own pose (before the let-go's blend) stands off the animation: its
+    /// upper body and its legs (game units). The let-go is judged on it, never on the blended pose
+    /// (Patrick's 14:56 clip: judged on the blended pose, the blend was cut short once it was
+    /// under 1.5 units and the rest dropped in a frame).
+    raw_off: (f32, f32),
     /// Standing, its last move to the body stopped short by what is beside it, and for how long
     /// (s) its moves have been.
     blocked: bool,
@@ -858,6 +863,7 @@ pub fn claim(e: &mut Engine, actor: u32) -> bool {
             dl: Default::default(),
             release: 0.0,
             release_for: RELEASE_FOR,
+            raw_off: (f32::INFINITY, f32::INFINITY),
             blocked: false,
             blocked_for: 0.0,
             walls: Vec::new(),
@@ -1777,9 +1783,13 @@ pub fn apply(e: &mut Engine) {
         a.spine_peak = a.spine_peak.max(
             ragdoll_core::np_skeleton::angle_between(&drawn[spine].0, &anim[spine].0).to_degrees(),
         );
-        // Its legs blending into the animation before it is let go (`RELEASE_FOR`).
+        // How far its own pose stands off the animation (the let-go is judged on it).
+        a.raw_off = off_animation(&drawn, &anim);
+        // Its whole body blending into the animation before it is let go (`RELEASE_FOR`), eased
+        // in and out (smoothstep): the last frame drawn is the animation's to within a thousandth
+        // of the way, so the game's animation takes over with no cut.
         let drawn = if a.release > 0.0 {
-            blend_into(&drawn, &anim, (a.release / a.release_for).min(1.0))
+            blend_into(&drawn, &anim, smoothstep(a.release / a.release_for))
         } else {
             drawn
         };
@@ -1956,27 +1966,21 @@ pub fn apply(e: &mut Engine) {
             && np.phase() == Phase::Standing
             && !np.muscles.soft()
             && np.balance.step.is_none();
-        let (off, legs) = a.drawn.iter().zip(&anim).zip(&model().bodies).fold(
-            (0.0f32, 0.0f32),
-            |(off, legs), ((d, an), b)| {
-                let l = length(sub(d.1, an.1));
-                if is_leg(&b.node) {
-                    (off, legs.max(l))
-                } else {
-                    (off.max(l), legs)
-                }
-            },
-        );
-        if a.blocked && calm {
+        let (off, legs) = a.raw_off;
+        // Settled (no hit a while, not down), the actor kept off the body by what is beside it
+        // a while, calm or stepping: the body blends back onto its animation (where the actor is)
+        // and is let go, and a blend begun so goes on. Held on its balance waiting for an actor
+        // that could not come, Patrick's 12:13 clip stood off its animation for good; waiting for
+        // calm, his 14:56 clip stepped against the hitching rail for 12 s, toward an actor whose
+        // capsule the rail's bar held 22 units off.
+        if a.blocked && settled {
             a.blocked_for += dt;
-        } else {
+        } else if !settled {
             a.blocked_for = 0.0;
         }
-        // Calm, the actor kept off the body by what is beside it a while: the body blends back
-        // onto its animation (where the actor is) and is let go. Held on its balance waiting for
-        // an actor that could not come, Patrick's 12:13 clip stood off its animation for good, the
-        // AI never had it again.
-        let blocked = calm && a.blocked_for >= BLOCKED_LET_GO && legs.max(off) <= BLOCKED_OFF_MOST;
+        let blocking = a.release > 0.0 && a.release_for == BLOCKED_RELEASE_FOR && settled;
+        let blocked = blocking
+            || settled && a.blocked_for >= BLOCKED_LET_GO && legs.max(off) <= BLOCKED_OFF_MOST;
         let (release, go) = if blocked {
             a.release_for = BLOCKED_RELEASE_FOR;
             let r = a.release + dt;
@@ -1985,7 +1989,7 @@ pub fn apply(e: &mut Engine) {
             if a.release == 0.0 {
                 a.release_for = RELEASE_FOR;
             }
-            let_go_step(calm, settled, off, legs, a.release, dt)
+            let_go_step(calm, settled, off, a.release, dt)
         };
         if release > 0.0 && a.release == 0.0 {
             note(format!(
@@ -2081,6 +2085,9 @@ const ROOT_STEP: f32 = 1.9;
 const LAG_MOST: f32 = 3.0;
 /// New Physics moves its actor only by this much or more (game units); less is gathered.
 const MOVE_LEAST: f32 = 0.5;
+/// The most a standing actor is nudged clear of what is beside it in a frame, over its move (game
+/// units).
+const NUDGE_MOST: f32 = 0.6;
 /// The actor is moved by the body only while drawn within this of it (degrees, units).
 const MOVE_DRAWN: (f32, f32) = (1.0, 1.0);
 
@@ -3193,6 +3200,13 @@ fn move_reference(e: &mut Engine, a: &mut NpActor) {
         boxes_near(e, &mut a.boxes, at, to_flat, radius);
         let to_flat = clear_of_boxes(to_flat, radius, &a.boxes);
         let mut moved = sub(to_flat, at);
+        // Nudged clear of what is beside it a little a frame at most (over the move asked):
+        // nudged whole, the reference jumped 8 to 10 units in a frame on the trench's bumps.
+        let most = length([mv[0], mv[1], 0.0]) + NUDGE_MOST;
+        let flat = length([moved[0], moved[1], 0.0]);
+        if flat > most {
+            moved = scale(moved, most / flat);
+        }
         if length([moved[0], moved[1], 0.0]) < MOVE_LEAST {
             moved = [0.0; 3];
         }
@@ -4242,6 +4256,23 @@ pub(crate) fn body_point(e: &Engine, actor: u32, name: &str) -> Option<V3> {
     Some(read3(e, node + WORLD_TRANSLATION))
 }
 
+/// The 18 bodies' nodes of `actor` as they are now (each node's world, game units), whoever drives
+/// them: New Physics' drawn pose while it has the actor, the game's animation once let go (what is
+/// on screen). Empty when a node is missing (no 3D).
+pub(crate) fn shown_pose(e: &mut Engine, actor: u32) -> Pose {
+    let mut out = Vec::with_capacity(model().bodies.len());
+    for b in &model().bodies {
+        match crate::knockdown::named_node(e, actor, b.node.as_bytes()) {
+            Some(n) => out.push((
+                read9(e, n + WORLD_ROTATION),
+                read3(e, n + WORLD_TRANSLATION),
+            )),
+            None => return Vec::new(),
+        }
+    }
+    out
+}
+
 /// A reference's position (game units).
 pub(crate) fn ref_position(e: &Engine, r: u32) -> V3 {
     read3(e, r + REFR_POSITION)
@@ -4258,25 +4289,23 @@ pub(crate) fn is_dead(e: &Engine, actor: u32) -> bool {
 pub const LET_GO_BLEND: f32 = 3.0;
 
 /// A body's let-go this frame, `dt` seconds on: whether it is calm (standing on its balance, no
-/// step), settled (no hit for a while, not down), how far off the animation its upper body (`off`)
-/// and its legs are (game units), its blend so far (s): its blend now, and whether it is let go.
-/// Close to the animation, let go at once; calm with its upper body under [`LET_GO_OFF`] (its
-/// legs any way off: a slope or a step, the animation's feet level), its whole body blended in
-/// over [`RELEASE_FOR`], then let go. A blend begun goes on while the upper body stays within
+/// step), settled (no hit for a while, not down), how far off the animation its own upper body is
+/// (`off`, game units, before the blend), its blend so far (s): its blend now, and whether it is
+/// let go. Calm with its upper body under [`LET_GO_OFF`] (its legs any way off: a slope or a step,
+/// the animation's feet level), its whole body is blended in over [`RELEASE_FOR`], then let go:
+/// always the whole blend, never let go at once however close (Patrick's 14:56 clip: let go the
+/// moment the blended pose was under 1.5 units, the rest of the way, and any turn, dropped in a
+/// frame at every stagger's end). A blend begun goes on while the upper body stays within
 /// [`LET_GO_BLEND`] or the body stays settled (Patrick's PC run on 8c17bf8: on the slope its upper
-/// body hovered at 1.5 units off, the legs' blend began and was eased back out a dozen times and
-/// it was never let go); a new hit or a fall eases it back out.
+/// body hovered at 1.5 units off, the legs' blend began and was eased back out a dozen times and it
+/// was never let go); a new hit or a fall eases it back out.
 pub(crate) fn let_go_step(
     calm: bool,
     settled: bool,
     off: f32,
-    legs: f32,
     release: f32,
     dt: f32,
 ) -> (f32, bool) {
-    if calm && off < LET_GO_OFF && legs < LET_GO_OFF {
-        return (release, true);
-    }
     let blending =
         calm && off < LET_GO_OFF || release > 0.0 && (calm && off < LET_GO_BLEND || settled);
     if blending {
@@ -4285,6 +4314,27 @@ pub(crate) fn let_go_step(
     } else {
         ((release - RELEASE_BACK * dt).max(0.0), false)
     }
+}
+
+/// How far `drawn` stands off `anim` (game units): its upper body's farthest body and its legs'.
+fn off_animation(drawn: &[(M3, V3)], anim: &[(M3, V3)]) -> (f32, f32) {
+    drawn.iter().zip(anim).zip(&model().bodies).fold(
+        (0.0f32, 0.0f32),
+        |(off, legs), ((d, an), b)| {
+            let l = length(sub(d.1, an.1));
+            if is_leg(&b.node) {
+                (off, legs.max(l))
+            } else {
+                (off.max(l), legs)
+            }
+        },
+    )
+}
+
+/// `x` (0 to 1) eased in and out: no sudden start or stop of the blend.
+fn smoothstep(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
 }
 
 /// The legs' blend into the animation before a calm body is let go (s).

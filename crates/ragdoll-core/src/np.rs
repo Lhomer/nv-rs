@@ -187,6 +187,12 @@ pub const SETTLED_AFTER: f32 = 1.0;
 pub const STAND_BLEND: f32 = 0.8;
 /// Standing again, the actor taken to the body at most this fast (m/s) for this long (s).
 pub const STAND_TAKE: (f32, f32) = (0.05, 1.0);
+/// The actor taken to the body at most this fast (m/s) otherwise: the reference glides after the
+/// body, never jumps.
+pub const TAKE_GLIDE: f32 = 0.5;
+/// ... and at least this much a frame (m, 0.6 game units): over the least move its owner makes
+/// (less is given back and gathered), so the glide never stalls at a high frame rate.
+pub const TAKE_LEAST: f32 = 0.6 / UNITS;
 /// A rise with nothing to push from (or too weak) this long gives up (s).
 pub const RISE_NO_PUSH: f32 = 0.5;
 /// A rise lasts at most this long (s, from the AI's wish to stand, whatever the frames read):
@@ -312,8 +318,14 @@ pub const STAND_HOLD: f32 = 0.25;
 /// joint's spring).
 pub const TRACKING: f32 = 90.0;
 
-/// The share of a joint's softening the tracking of its child body takes.
-pub const TRACKING_SOFT: f32 = 0.5;
+/// How much a joint's softening softens the tracking of its child body (times the softening),
+/// down to [`TRACKING_LEAST`] of it.
+pub const TRACKING_SOFT: f32 = 3.5;
+pub const TRACKING_LEAST: f32 = 0.1;
+/// The share of a joint's springs' softening the tracking of its child body takes at least.
+pub const TRACKING_SPRING: f32 = 0.5;
+/// How much the root's softening softens its support's turn (times the softening).
+pub const ROOT_TURN_SOFT: f32 = 3.0;
 
 /// How far the animation may move the root in a frame before the body is set on it (game
 /// units): a teleport, a load.
@@ -846,6 +858,10 @@ impl Np {
         let mut pulls = Vec::new();
         if !ask.falling {
             let soft = 1.0 - 0.5 * self.muscles.root_softening();
+            // Its turn softened more, on the dampers' slower envelope: held stiff, the pelvis
+            // brought the struck spine back to its stance in a quarter second (Patrick's 14:56
+            // clip).
+            let turn = (1.0 - ROOT_TURN_SOFT * self.muscles.root_damp_softening()).max(0.25);
             pulls.push(Support {
                 body: r,
                 x: sub(self.anim_states[r].x, [0.0, 0.0, ask.lower]),
@@ -856,8 +872,8 @@ impl Np {
                 kp_h: ROOT_SUPPORT.kp_h * soft,
                 kd_h: ROOT_SUPPORT.kd_h * soft,
                 max_force_h: ROOT_SUPPORT.max_force_h * ask.hold_across,
-                kp_turn: ROOT_SUPPORT.kp_turn * soft,
-                kd_turn: self.root_kd_turn * soft,
+                kp_turn: ROOT_SUPPORT.kp_turn * soft * turn,
+                kd_turn: self.root_kd_turn * soft * turn,
                 ..ROOT_SUPPORT
             });
         }
@@ -880,13 +896,26 @@ impl Np {
                 ..FOOT_PULL
             });
         }
-        // Tracking softened with the joint each body hangs from (the root with the support).
+        // Tracking (a damper on each body's turn against its animation's) softened with the
+        // joint each body hangs from (the root with the support), on the dampers' slower
+        // envelope: at half the softening, a stagger came back to its stance in a quarter second
+        // and stopped dead (Patrick's 14:56 clip).
+        // (At least half the springs' softening, as a knockdown's always had.)
         let soft = self.muscles.softening();
+        let damp = self.muscles.damp_softening();
         let base = if ask.falling { 0.0 } else { TRACKING };
-        let mut rate =
-            vec![base * (1.0 - TRACKING_SOFT * self.muscles.root_softening()); self.states.len()];
+        let tracked = |s: f32, d: f32| {
+            base * (1.0 - (TRACKING_SPRING * s).max(TRACKING_SOFT * d)).max(TRACKING_LEAST)
+        };
+        let mut rate = vec![
+            tracked(
+                self.muscles.root_softening(),
+                self.muscles.root_damp_softening()
+            );
+            self.states.len()
+        ];
         for (j, def) in self.model.joints.iter().enumerate() {
-            rate[def.child] = base * (1.0 - TRACKING_SOFT * soft[j]);
+            rate[def.child] = tracked(soft[j], damp[j]);
         }
         // A swinging leg follows its foot, not its animation's turn.
         if let Some(st) = self.balance.step {
@@ -2506,12 +2535,17 @@ impl Np {
         // actor's capsule hopped 0.5 to 1 unit in a frame as the balance took the body: its
         // reference had followed the pelvis while down, the animation now stands on the feet);
         // the rest stays in the shift, taken the next frames.
-        if self.stood_up < STAND_TAKE.1 {
-            let most = STAND_TAKE.0 * self.last_dt;
-            let l = crate::flinch::length(by);
-            if l > most {
-                by = scale(by, most / l);
-            }
+        // Otherwise at most at [`TAKE_GLIDE`]: taken whole at a step's end, the actor's reference
+        // jumped 7 to 16 units in a frame (Patrick's 14:56 clip), and the animation the let-go
+        // blends into jumped with it.
+        let most = if self.stood_up < STAND_TAKE.1 {
+            STAND_TAKE.0 * self.last_dt
+        } else {
+            (TAKE_GLIDE * self.last_dt).max(TAKE_LEAST)
+        };
+        let l = crate::flinch::length(by);
+        if l > most {
+            by = scale(by, most / l);
         }
         self.balance.take(by);
         self.anim_moved(by);

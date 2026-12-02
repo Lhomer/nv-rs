@@ -159,6 +159,8 @@ Each check is in `crate::physics_checks` and is the same in both layers.
 | each rise stands within 5 s (from its start; a hit of 100 N s or more begins it again, a death ends it) | counts | INFO only |
 | Delirium keeps the body (once Delirium had it, never down on New Physics' own for more than 0.5 s) | counts | counts |
 | never up through the world (never rising or standing with the world's collision through its torso: a rail's bar) | counts | counts |
+| no cut at the let-go (around each let-go to the game's animation, no body on screen moves over 0.75 units or turns over 2 degrees in a frame) | counts | counts |
+| the actor's reference never jumps (while New Physics has it standing, never over 3 units in a frame; down, it keeps up with a thrown body, which is drawn instead) | counts | counts |
 
 What only real Delirium can show (its stagger keeps it up, its muscles lift it) counts only on the
 PC; over the stand-in those lines say whether the integration let it happen (INFO). "The AI has it

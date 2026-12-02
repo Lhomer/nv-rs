@@ -2366,7 +2366,9 @@ pub(crate) fn frame_for(
         d.own,
         np.down.is_some(),
         np.rise,
-        fit_to_hand_back(&pose, d.standing, np.balance.lower),
+        // Never handed back mid-step: handed back upright with New Physics' steps still going,
+        // Patrick's 14:56 clip pushed its foot into the hitching rail at 4.6 kN.
+        fit_to_hand_back(&pose, d.standing, np.balance.lower) && np.balance.step.is_none(),
         pose.speed,
         dt,
     );

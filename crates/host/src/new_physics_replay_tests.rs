@@ -30,19 +30,14 @@ const KNOWN_OPEN: &[(&str, &str)] = &[];
 ///   with a hand planted 25 units out carrying 350 to 500 N, never brings its feet under it, and
 ///   is given up and tried again. The planted-hands rise's step from sitting to crouching, not the
 ///   integration's; Patrick's PC run on 8a9b4a4's face down rise stands (its replay passes).
-/// - `trench`: that run's trench ground is only its bumps' height (15.8 units) laid as a sine every
-///   100 units, 37-degree slopes everywhere (its ground grid as cast was not recorded yet). With
-///   the 3 s settle (`DL_SETTLE`) its limp arm lies a moment longer on them: 5.1 units under the
-///   ground under it once (at most 5). Its balance never coming calm, its launch and its rise with
-///   no hand planted (open since the catching steps' stance limit, Patrick's 12:56 clip) pass
-///   since the settle and the blend back of a body its actor cannot reach (Patrick's 12:13 clips).
+/// - `trench` (made-up bumps, 37-degree slopes everywhere) passes since the actor's nudge clear of
+///   them is capped (Patrick's 14:56 clip); its limp arm had lain 5.1 units under the ground once.
 /// - With the 3 s settle, `downed-face-down`'s rise never ends upright either (its rise from lying
 ///   flat, as on 8c17bf8 below).
 const KNOWN_OPEN_PC_5F52C0E: &[(&str, &str)] = &[
     ("downed-face-down", "the AI has it again"),
     ("downed-face-down", "never down again of its own"),
     ("downed-face-down", "the rise ends with no snap"),
-    ("trench", "never under the ground"),
 ];
 
 /// The way from the player through the target (flat, unit): the way its plan's first hit from the
@@ -333,6 +328,7 @@ fn replay(s: &Scenario) -> (Vec<String>, bool) {
         );
         let drawn = p.as_ref().map(|p| p.drawn.clone()).unwrap_or_default();
         let through = crate::physics_selftest::torso_crossed(&mut f.e, &drawn);
+        let shown = crate::new_physics::shown_pose(&mut f.e, ACTOR);
         frames.push(Frame {
             t,
             dt,
@@ -351,6 +347,8 @@ fn replay(s: &Scenario) -> (Vec<String>, bool) {
             wall: p.as_ref().map_or(0.0, |p| p.wall_most),
             floor_load: p.as_ref().map_or(0.0, |p| p.floor_most),
             dead: died,
+            shown,
+            root: f.reference(),
         });
     }
     // Who had it, each change (with the pelvis over the floor): the run's story, beside its lines.

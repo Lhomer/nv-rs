@@ -22,6 +22,9 @@ struct Run {
     spine_peak: f32,
     lowest: f32,
     step_most: (f32, f32),
+    /// The spine's top off its animation each frame from the hit on (a rotation vector: its axis
+    /// times its angle, degrees).
+    spine_trace: Vec<V3>,
     /// The actor's reference's move, the catching steps, whether the current reactions had it.
     moved: V3,
     steps: u32,
@@ -137,6 +140,7 @@ fn np_run(speed: f32, seconds: f32, on: bool) -> Run {
         spine_peak: 0.0,
         lowest: f32::INFINITY,
         step_most: (0.0, 0.0),
+        spine_trace: Vec::new(),
         moved: [0.0; 3],
         steps: 0,
         old_reactions: false,
@@ -192,9 +196,23 @@ fn np_run(speed: f32, seconds: f32, on: bool) -> Run {
                 run.readback.1 = run.readback.1.max(length(sub(n.1, d.1)));
             }
         }
-        run.spine_peak = run.spine_peak.max(
-            ragdoll_core::np_skeleton::angle_between(&now[spine].0, &anim[spine].0).to_degrees(),
-        );
+        let spine_off =
+            ragdoll_core::np_skeleton::angle_between(&now[spine].0, &anim[spine].0).to_degrees();
+        run.spine_peak = run.spine_peak.max(spine_off);
+        if hit_done {
+            use ragdoll_core::flinch::{mul, transpose};
+            // The rotation from the animation's to the body's: its axis from its skew part, its
+            // angle as the skeleton measures it.
+            let r = mul(&now[spine].0, &transpose(&anim[spine].0));
+            let axis = [r[7] - r[5], r[2] - r[6], r[3] - r[1]];
+            let l = length(axis);
+            let v = if l > 1e-6 {
+                scale(axis, spine_off / l)
+            } else {
+                [0.0; 3]
+            };
+            run.spine_trace.push(v);
+        }
         let lowest = (1..f.nodes.len())
             .filter(|&i| f.nodes[i].name.starts_with("Bip01 "))
             .map(|i| f.world_of(f.at[i]).1[2])
@@ -342,6 +360,75 @@ fn np_a_small_hit_takes_no_step_on_fnvs_skeleton() {
         r.spine_peak
     );
 }
+
+/// The spine's sway after a stagger (`trace`: its rotation off the animation each frame, degrees):
+/// its first peak, and how far it swings back past the stance afterwards (the most negative
+/// value of the rotation along the peak's own direction).
+fn sway(trace: &[V3]) -> (f32, f32, usize) {
+    let (ip, peak) = trace
+        .iter()
+        .map(|v| length(*v))
+        .enumerate()
+        .fold((0, 0.0f32), |m, (i, x)| if x > m.1 { (i, x) } else { m });
+    if peak <= 0.0 {
+        return (0.0, 0.0, 0);
+    }
+    let dir = scale(trace[ip], 1.0 / peak);
+    let back = trace[ip..]
+        .iter()
+        .map(|v| -ragdoll_core::flinch::dot(*v, dir))
+        .fold(0.0f32, f32::max);
+    // Frames from the peak until it first comes back within a fifth of it.
+    let to_fifth = trace[ip..]
+        .iter()
+        .position(|v| length(*v) < 0.2 * peak)
+        .unwrap_or(trace.len() - ip);
+    (peak, back, to_fifth)
+}
+
+/// Patrick's 14:56 clip: every stagger sprang back to the stance and stopped dead (stiff springs
+/// and tracking, softened 13% by a 9mm for 0.05 s): robotic. Now a hit softens the springs more for
+/// a small hit (its share of a full hit to the power 0.7), for longer, and the dampers, the
+/// tracking and the pelvis' turn more than the springs while they recover: the body gives, swings
+/// back through its stance and settles, the more the harder the hit (a 9mm's 0.32 m/s and a .44's
+/// 0.78 m/s, on the chest).
+#[test]
+fn np_a_stagger_sways_back_and_settles() {
+    let mut peaks = Vec::new();
+    for speed in [0.32f32, 0.78] {
+        let r = np_run(speed, 2.5, true);
+        let (peak, back, to_fifth) = sway(&r.spine_trace);
+        let back_in = to_fifth as f32 * SIM_FRAME as f32;
+        eprintln!(
+            "RESULT stagger {speed} m/s: spine peak {peak:.1} deg, swing back {back:.1} deg, \
+             back within a fifth in {back_in:.2} s"
+        );
+        assert!(
+            back >= STAGGER_SWAY_LEAST * peak,
+            "{speed} m/s: no sway back past the stance ({back:.1} of {peak:.1})"
+        );
+        let end = r
+            .spine_trace
+            .iter()
+            .rev()
+            .take(10)
+            .map(|v| length(*v))
+            .fold(0.0f32, f32::max);
+        assert!(
+            end < 0.25 * peak,
+            "{speed} m/s: not settled ({end:.1} of {peak:.1})"
+        );
+        peaks.push(peak);
+    }
+    assert!(
+        peaks[1] > 1.5 * peaks[0],
+        "the harder hit gives no more: {peaks:?}"
+    );
+}
+
+/// The least a stagger's spine swings back past its stance (a share of its first peak): at the
+/// old muscles, 0.15 here (a 9mm's 6.7 degrees out, 1.0 back), and it stopped dead.
+const STAGGER_SWAY_LEAST: f32 = 0.2;
 
 /// The switch off (the default): nothing is taken; the current reactions stay.
 #[test]
@@ -1182,8 +1269,8 @@ fn game_path(speed: f32, dt: f32, on: bool, keep_down: bool, seconds: f32) -> Ga
 
 /// The clip's hit: a 0.32 m/s chest hit (25.9 N s, a 9mm) at 250 and 60 frames a second on the
 /// game's path: New Physics stands throughout (no step, never falling), the spine's top peaks
-/// 5 to 8 degrees, it has the actor at least 0.5 s, and draws what it wrote (0.5 degrees, 0.5
-/// units).
+/// 5 to 10 degrees (a stagger's softer give since Patrick's 14:56 clip: 8 to 9 here), it has the
+/// actor at least 0.5 s, and draws what it wrote (0.5 degrees, 0.5 units).
 #[test]
 fn np_game_path_a_light_hit_stands() {
     for dt in [0.004f32, 0.016] {
@@ -1199,7 +1286,7 @@ fn np_game_path_a_light_hit_stands() {
         );
         assert_eq!(r.steps, 0, "dt {dt}");
         assert!(
-            (5.0..=8.0).contains(&r.spine_peak),
+            (5.0..=10.0).contains(&r.spine_peak),
             "dt {dt}: spine {:.1}",
             r.spine_peak
         );
@@ -4373,7 +4460,8 @@ fn np_light_hits_and_bursts_step_right() {
     for (light, pellets) in [(0.25f32, 1u32), (0.5, 1), (0.74, 1), (0.5, 7)] {
         let r = cycle_run(&Cycle {
             below: 1.0,
-            seconds: 14.0,
+            // 16 s: every let-go blends whole now (Patrick's 14:56 clip), the hits come later.
+            seconds: 16.0,
             light,
             pellets,
             ..Default::default()
@@ -5541,7 +5629,8 @@ fn a_trench_bank_has_no_step_edge() {
 /// hovering about 1.5 units off the animation (just under, just over), its legs 7 off, it was never
 /// let go (the legs' blend began and was eased back out a dozen times). Calm and close, its whole
 /// body is blended in and let go within the blend's half second, whatever the upper body does
-/// meanwhile; close at once, at once; a fall eases a blend back out; far off, it is held.
+/// meanwhile; close, never at once (Patrick's 14:56 clip: the rest of the way dropped in a frame):
+/// the whole blend; a fall eases a blend back out; far off, it is held.
 #[test]
 fn a_calm_body_near_its_animation_is_always_let_go() {
     let dt = 1.0 / 100.0;
@@ -5549,7 +5638,7 @@ fn a_calm_body_near_its_animation_is_always_let_go() {
     let mut let_go = None;
     for i in 0..200 {
         let off = if i % 2 == 0 { 1.4 } else { 1.6 };
-        let (r, go) = let_go_step(true, true, off, 6.9, release, dt);
+        let (r, go) = let_go_step(true, true, off, release, dt);
         release = r;
         if go {
             let_go = Some(i);
@@ -5558,13 +5647,25 @@ fn a_calm_body_near_its_animation_is_always_let_go() {
     }
     let i = let_go.expect("never let go");
     assert!((i as f32 + 1.0) * dt <= RELEASE_FOR + 2.0 * dt, "{i}");
-    assert_eq!(let_go_step(true, true, 0.5, 0.5, 0.0, dt), (0.0, true));
-    let (r, go) = let_go_step(false, false, 1.0, 1.0, 0.3, dt);
+    // Close: a blend begun, never let go at once; let go only after the whole blend.
+    let (r, go) = let_go_step(true, true, 0.1, 0.0, dt);
+    assert!(!go && r > 0.0, "{r} {go}");
+    let (mut r, mut n) = (0.0, 0);
+    loop {
+        let (next, go) = let_go_step(true, true, 0.1, r, dt);
+        r = next;
+        n += 1;
+        if go {
+            break;
+        }
+    }
+    assert!(n as f32 * dt >= RELEASE_FOR - 1e-4, "{n}");
+    let (r, go) = let_go_step(false, false, 1.0, 0.3, dt);
     assert!(!go && r < 0.3);
-    assert_eq!(let_go_step(true, true, 30.0, 6.9, 0.0, dt), (0.0, false));
+    assert_eq!(let_go_step(true, true, 30.0, 0.0, dt), (0.0, false));
     // A runner's body a few units off its animation never begins a blend (it is held, never let
     // go); one begun goes on through a short drift past LET_GO_OFF.
-    assert_eq!(let_go_step(true, true, 5.0, 5.0, 0.0, dt), (0.0, false));
-    let (r, _) = let_go_step(true, false, 2.5, 6.9, 0.2, dt);
+    assert_eq!(let_go_step(true, true, 5.0, 0.0, dt), (0.0, false));
+    let (r, _) = let_go_step(true, false, 2.5, 0.2, dt);
     assert!(r > 0.2, "{r}");
 }

@@ -729,6 +729,7 @@ fn observe(e: &mut Engine, run: &mut Run, dt: f32) {
         })
         .collect();
     let through = torso_crossed(e, &drawn);
+    let shown = crate::new_physics::shown_pose(e, run.target);
     run.frames.push(Frame {
         t: run.t,
         dt,
@@ -744,6 +745,8 @@ fn observe(e: &mut Engine, run: &mut Run, dt: f32) {
         wall: w.as_ref().map_or(0.0, |w| w.wall_most),
         floor_load: w.as_ref().map_or(0.0, |w| w.floor_most),
         dead: crate::new_physics::is_dead(e, run.target),
+        shown,
+        root: at,
     });
 }
 

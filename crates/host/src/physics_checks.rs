@@ -38,6 +38,11 @@ pub struct Frame {
     pub floor_load: f32,
     /// The game has the actor dead.
     pub dead: bool,
+    /// The bodies on screen (each body's node's world, game units): `drawn` while New Physics has
+    /// it, the game's animation once let go; empty: not read.
+    pub shown: Vec<(M3, V3)>,
+    /// The actor's reference (game units).
+    pub root: V3,
 }
 
 /// What a scenario expects of the body.
@@ -155,6 +160,16 @@ pub const RISE_MOST: f32 = 5.0;
 /// (s): a refusal's frames, never the body left to it (Patrick's 18:52 clip: three retakes used by
 /// the rail, New Physics kept it for 30 s).
 pub const NP_DOWN_MOST: f32 = 0.5;
+/// At New Physics' let-go to the game's animation, no body on screen moves more than this (game
+/// units) or turns more than [`LET_GO_TURN_MOST`] (degrees) from the last frame drawn to the first
+/// frame of the animation (Patrick's 14:56 clip: every stagger's end cut to a slightly different
+/// place and pose, the blend cut short and the rest, up to 1.5 units and any turn, dropped in a
+/// frame).
+pub const LET_GO_CUT_MOST: f32 = 0.75;
+pub const LET_GO_TURN_MOST: f32 = 2.0;
+/// While New Physics has the actor its reference moves at most this far in a frame (game units):
+/// the actor taken to the body whole at a step's end jumped 7 to 16 units (Patrick's 14:56 clip).
+pub const ROOT_STEP_MOST: f32 = 3.0;
 
 /// The pelvis over the floor (game units) and the torso's lean from upright (degrees) of a pose.
 pub fn stance(drawn: &[(M3, V3)], floor: f32) -> Option<(f32, f32)> {
@@ -427,6 +442,70 @@ pub fn judge(
             Where::Both,
         );
     }
+    // The cut at each let-go: the bodies on screen frame to frame around it (New Physics' last
+    // frame drawn, the release, the game's animation's first frames).
+    let mut cut = (0.0f32, 0.0f32, 0.0f32, 0usize);
+    for i in 1..frames.len() {
+        if !(frames[i - 1].owner != "animation" && frames[i].owner == "animation") {
+            continue;
+        }
+        cut.3 += 1;
+        for k in i.saturating_sub(1)..(i + 2).min(frames.len() - 1) {
+            let (a, b) = (&frames[k], &frames[k + 1]);
+            if a.shown.len() != b.shown.len() || a.shown.is_empty() {
+                continue;
+            }
+            for (x, y) in a.shown.iter().zip(&b.shown) {
+                let moved = length(sub(y.1, x.1));
+                let turned = ragdoll_core::np_skeleton::angle_between(&x.0, &y.0).to_degrees();
+                if moved > cut.0 || turned > cut.1 {
+                    cut.2 = b.t;
+                }
+                cut.0 = cut.0.max(moved);
+                cut.1 = cut.1.max(turned);
+            }
+        }
+    }
+    check(
+        "no cut at the let-go",
+        cut.0 <= LET_GO_CUT_MOST && cut.1 <= LET_GO_TURN_MOST,
+        if cut.3 == 0 {
+            "never let go while watched".into()
+        } else {
+            format!(
+                "{} let-go(s): a body on screen at most {:.2} u and {:.1} degrees from the last \
+                 frame drawn to the animation's first (at {:.2} s; at most {LET_GO_CUT_MOST} u and \
+                 {LET_GO_TURN_MOST} degrees)",
+                cut.3, cut.0, cut.1, cut.2
+            )
+        },
+        Where::Both,
+    );
+    // The actor's reference while New Physics has it standing (staggering, stepping, let go): never
+    // a jump. Down, the reference keeps up with the body however it is thrown (it is not drawn:
+    // the body is).
+    let mut root = (0.0f32, 0.0f32);
+    for w in frames.windows(2) {
+        let held =
+            w[0].owner != "animation" && w[1].owner != "animation" && !w[0].down && !w[1].down;
+        if !held || w[0].root == [0.0; 3] || w[1].root == [0.0; 3] {
+            continue;
+        }
+        let d = length(sub(w[1].root, w[0].root));
+        if d > root.0 {
+            root = (d, w[1].t);
+        }
+    }
+    check(
+        "the actor's reference never jumps",
+        root.0 <= ROOT_STEP_MOST,
+        format!(
+            "the actor's reference at most {:.1} u in a frame while New Physics had it standing (at \
+             {:.2} s; at most {ROOT_STEP_MOST:.0})",
+            root.0, root.1
+        ),
+        Where::Both,
+    );
     check(
         "no pose jumps",
         jump.0 <= jump.3,

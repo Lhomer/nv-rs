@@ -7,6 +7,40 @@ machinery runs.
 
 ## Resume here
 
+### Claude, 2026-12-02 (Patrick's 14:56 clip on 40b731f: a cut after every stagger, a robotic snap-back)
+
+**Status: see the commit.**
+- **The cut at every let-go (top priority):** the let-go was judged on the pose already blended
+  toward the animation, so once that was under 1.5 units it let go at once and the rest of the
+  way (and any turn, never checked) dropped in a frame; a release could have no blend at all. Now
+  it is judged on New Physics' own pose (`raw_off`), never let go at once, always the whole blend
+  (`RELEASE_FOR`, smoothstep): the last frame drawn is the animation's to a thousandth of the way.
+  New check "no cut at the let-go" (the bodies on screen around each let-go: at most 0.75 u and
+  2 degrees a frame, `Frame::shown`, `new_physics::shown_pose`); the CI's light-head, rail-stagger
+  and heavy-rises cut 1.15 to 1.73 u and 3.1 degrees before, 0.00 now.
+- **The reference's jumps at a step's end:** `Np::take_move` gave the actor the body's whole offset
+  at once (7 to 16 units); now it glides at most 0.5 m/s (at least 0.6 u a frame, over the move the
+  host makes); its nudge clear of what is beside it is capped too (0.6 u a frame over the move:
+  nudged whole, 8 to 10 u on the 5f52c0e replay's trench bumps). New check "the actor's reference
+  never jumps" (standing, 3 u a frame; down, the reference keeps up with a thrown body and is not
+  drawn).
+- **The stagger's snap-back:** a hit's softening now scales with its share of a full hit to the
+  power 0.7 (a 9mm about 0.22, was 0.13), and for light hits it holds longer, the springs ease
+  back over 1 s and the dampers, the tracking and the pelvis' turn soften more and ease back over
+  1.4 s (under-damped while it settles); a full hit's (a knockdown's) as before. The body gives
+  more (a 9mm's spine 6.7 to 7.7 degrees, within the lab's recoil targets) and swings back through
+  its stance by 20 to 35% before settling (`np_a_stagger_sways_back_and_settles`). Still New Physics' standing balance drawn,
+  Delirium's muscles following it: Delirium's own stagger is not used (it gave way under light
+  hits before, and the CI's stand-in cannot judge it).
+- **The rail:** Delirium never hands a stagger back mid-step (handed back with steps going, the
+  foot was pushed into the rail at 4.6 kN); a settled body whose actor is blocked blends back onto
+  its animation calm or stepping (it stepped against the rail 12 s).
+- Not done: steps' foot targets clear of world geometry, the blow-ups after "down again" (the
+  rise drives the thighs 77 to 82 degrees past their limits and Delirium's body follows; keeping
+  the rise's targets inside the limits made the rises fail in the replays, dropped), the failed
+  rises and their 6 s, the hand forces' cap.
+- **Next action:** Patrick: a clip with 9mm and .44 staggers (the let-go and the sway), by the rail.
+
 ### Claude, 2026-12-02 (merge slaterain main 3d79d2db..1e6d3d83, 4 commits)
 
 **Status: see the merge commit.** Border loads' catch-up (grid steps still off), native drawing's
