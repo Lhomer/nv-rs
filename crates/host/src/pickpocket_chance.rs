@@ -121,11 +121,25 @@ fn keep(shown: Option<Shown>) {
 
 /// Registers `DoIdle`.
 pub fn install(e: &mut Engine) {
-    e.register(DO_IDLE, |e, a| {
+    ON.store(true, std::sync::atomic::Ordering::Relaxed);
+    e.register(DO_IDLE, do_idle);
+}
+
+/// This row is on for the run ([`install`]).
+static ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `ContainerMenu::DoIdle` as both its owners have it, whichever registered it last: the crash and
+/// leak fixes' guarded idle when that part is on (`crate::crash_fixes::menus::CONTAINER_HOVER`),
+/// the game's otherwise, then this row's chance when it is on. Each replaced the idle whole, so
+/// the second installed dropped the first.
+pub(crate) fn do_idle(e: &mut Engine, a: &[u32]) -> Ret {
+    if !crate::crash_fixes::menus::container_idle_guarded(e, a[0]) {
         container_menu_do_idle(e, Ptr::new(a[0]));
+    }
+    if ON.load(std::sync::atomic::Ordering::Relaxed) {
         update(e, a[0]);
-        Ret::default()
-    });
+    }
+    Ret::default()
 }
 
 // The parts that need no game.

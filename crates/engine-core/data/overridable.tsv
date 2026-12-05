@@ -89,11 +89,17 @@
 00718840	2	nv-rs weighty combat
 00719790	2	nv-rs equipment stats
 0071d0a0	1	nv-rs thread races
+007308e0	1	nv-rs crash and leak fixes
+00730950	2	nv-rs crash and leak fixes
+00756490	1	nv-rs crash and leak fixes
 0075d130	1	nv-rs perks
 0075d160	1	nv-rs perks
-0075eac0	1	nv-rs pickpocket chance
+0075eac0	1	nv-rs pickpocket chance, nv-rs crash and leak fixes
 007638b0	1	nv-rs compact text
 0077a480	0	JIP
+00780140	1	nv-rs crash and leak fixes
+00780c50	2	nv-rs crash and leak fixes
+00780d60	2	nv-rs crash and leak fixes
 007838a0	1	nv-rs mod fit worn question
 00784c80	1	nv-rs perk every level
 00785aa0	1	nv-rs perk every level
@@ -134,6 +140,7 @@
 008ae000	4	nv-rs weighty combat
 008b39f0	0	ITR
 008bca90	0	JIP
+008c1f80	2	nv-rs crash and leak fixes
 008d4e80	0	ITR
 008d5100	0	nv-rs weighty combat
 008d5210	0	nv-rs weighty combat

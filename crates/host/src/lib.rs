@@ -23,6 +23,7 @@ pub mod ballistics;
 pub mod cell_entry_wait;
 pub mod cell_offsets;
 pub mod compact_menus;
+pub mod crash_fixes;
 pub(crate) mod delirium_np;
 #[cfg(test)]
 pub(crate) mod delirium_stand_in;
