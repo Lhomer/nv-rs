@@ -1857,8 +1857,9 @@ mod tests {
     /// (`DRAW_FRAME`: the smooth physics drawing and the hit reactions' put-back) and the Settings
     /// menu's `CreateMenuElements`, which `install` gives one function doing all that are on
     /// (`patch_data::strip_load_with_cell_offsets`; the Field of View, graphics and weighty
-    /// combat rows). A new
-    /// shared address needs the same.
+    /// combat rows), and `ContainerMenu::DoIdle`, the pickpocket chance row's and the crash
+    /// fixes' container hover's, each installing the same idle doing both
+    /// (`pickpocket_chance::do_idle`). A new shared address needs the same.
     #[test]
     fn rows_share_an_address_only_where_install_joins_them() {
         let mut seen = std::collections::HashMap::new();
@@ -1892,6 +1893,11 @@ mod tests {
                     crate::patch_data::WORLD_SPACE_LOAD,
                     crate::cell_offsets::FIX.name,
                     crate::patch_data::STRIP_LOD_WATER.name
+                ),
+                (
+                    crate::pickpocket_chance::DO_IDLE,
+                    crate::pickpocket_chance::FIX.name,
+                    crate::crash_fixes::FIX.name
                 )
             ]
         );

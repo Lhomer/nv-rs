@@ -130,14 +130,22 @@ fn install_container_hover(e: &mut Engine) {
 /// The container hover part is on for the run ([`install_container_hover`]).
 static HOVER_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// With the container hover part on, `DoIdle` as this part has it ([`container_idle`]); `false`
-/// (nothing run) with it off, for the caller to run the game's.
-pub(crate) fn container_idle_guarded(e: &mut Engine, this: u32) -> bool {
-    if !HOVER_ON.load(std::sync::atomic::Ordering::Relaxed) {
-        return false;
+/// `DoIdle` as the run has it. `DoIdle` first clears a subtitle whose time is up, then fills the
+/// item card of the hovered entry: its form's type picks a weapon's card (`0x28`), then an armour's
+/// (`0x18`), and the type is read through the form with no test. With the container hover part on,
+/// an entry whose form is gone ends `DoIdle` after the subtitle step, as an entry that is neither
+/// does; any other idle is the game's. `crate::pickpocket_chance::do_idle` runs it for both
+/// owners of the address.
+pub(crate) fn container_idle_step(e: &mut Engine, this: u32) {
+    let entry = e.global::<u32>(CONTAINER_ENTRY);
+    if HOVER_ON.load(std::sync::atomic::Ordering::Relaxed)
+        && entry != 0
+        && entry_form(e, entry) == 0
+    {
+        clear_subtitle_when_due(e, this);
+    } else {
+        container_menu_do_idle(e, Ptr::new(this));
     }
-    container_idle(e, &[this]);
-    true
 }
 
 /// `ContainerMenu`'s subtitle clear time (`DoIdle` reads `+0xfc`).
@@ -152,21 +160,6 @@ const SET_STRING_TRAIT: u32 = 0x00a0_1350;
 const TRAIT_STRING: u32 = 0xfc4;
 const EMPTY_STRING: u32 = 0x0101_1584;
 const CONTAINER_MENU: u32 = 0x011d_93f8;
-
-/// `DoIdle` first clears a subtitle whose time is up, then fills the item card of the hovered
-/// entry: its form's type picks a weapon's card (`0x28`), then an armour's (`0x18`), and the type
-/// is read through the form with no test. An entry whose form is gone ends `DoIdle` after the
-/// subtitle step, as an entry that is neither does; any other idle is the game's.
-fn container_idle(e: &mut Engine, a: &[u32]) -> Ret {
-    let this = a[0];
-    let entry = e.global::<u32>(CONTAINER_ENTRY);
-    if entry != 0 && entry_form(e, entry) == 0 {
-        clear_subtitle_when_due(e, this);
-    } else {
-        container_menu_do_idle(e, Ptr::new(this));
-    }
-    Ret::default()
-}
 
 /// `DoIdle`'s first step: a subtitle whose time is up is cleared.
 fn clear_subtitle_when_due(e: &mut Engine, this: u32) {

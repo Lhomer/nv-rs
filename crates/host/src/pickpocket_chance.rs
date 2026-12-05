@@ -35,7 +35,6 @@ use crate::menu_tiles::{
 };
 use engine::prelude::*;
 use engine::units::bsmenu::tile::{fn_00a011b0, fn_00a013d0};
-use engine::units::fallout_interface::containermenu::container_menu_do_idle;
 use std::sync::Mutex;
 
 /// `ContainerMenu::DoIdle` (`0075eac0`).
@@ -133,9 +132,7 @@ static ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(fa
 /// the game's otherwise, then this row's chance when it is on. Each replaced the idle whole, so
 /// the second installed dropped the first.
 pub(crate) fn do_idle(e: &mut Engine, a: &[u32]) -> Ret {
-    if !crate::crash_fixes::menus::container_idle_guarded(e, a[0]) {
-        container_menu_do_idle(e, Ptr::new(a[0]));
-    }
+    crate::crash_fixes::menus::container_idle_step(e, a[0]);
     if ON.load(std::sync::atomic::Ordering::Relaxed) {
         update(e, a[0]);
     }

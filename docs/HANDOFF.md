@@ -7,6 +7,31 @@ machinery runs.
 
 ## Resume here
 
+### Claude, 2026-12-05 (merge slaterain main 1e6d3d83..b1f4272b, 19 commits)
+
+**Status: see the merge commit.** SpeedTree's family, the AI actor update's per-frame steps, the
+animation group record, the per-cell 3D update and the references' animation step, scene batch 11
+native; D3D9 removal 4.3 (native textures, off by default); seven menu crash and leak fixes
+(`crates/host/src/crash_fixes`); the drawing recorder's Present count under the device lock;
+Wayland borderless, macOS CrossOver plugin lists, docs.
+- Conflicts: README (the fork's built-in list with upstream's native count), overridable.tsv (both
+  sides' rows), companionwheelmenu.rs (Stewie S0199.08's constants beside `Do_UseStim`'s),
+  typed_ai_update.rs (the fork's S0019 test beside upstream's fatigue cases), host fixes.rs and
+  lib.rs (both sides' install steps and modules).
+- `ContainerMenu::DoIdle` (0075eac0) is both the pickpocket chance row's and the crash fixes'
+  container hover's; each replaced it whole, so the second installed dropped the first. One idle
+  now serves both (`pickpocket_chance::do_idle`: the crash fix's guarded idle when its part is on,
+  else the game's, then the chance when the row is on), whichever installs last.
+- The crash fixes' other handlers (inventory click, drop, equip, the list's destructor, the
+  wheel's stimpak) guard and then call the translated bodies, where the fork's Stewie rows are
+  (S0022.48 and upstream's repair-target fix guard the same entry; S0199.08 and the wheel's drink
+  fix agree). Nothing to re-apply in native code (00884970 and 00551890 matched only by the
+  fork's tests after them). `MobileObject::Move` stays called by address; no new native code names
+  a fork row. The Present count's device lock does not touch the Record button (it copies the back
+  buffer in the renderer at present and reads no Present count).
+- **Next action:** Patrick: the container menu with a stolen item (the pickpocket chance), the
+  companion wheel's stimpak, and a clip with staggers (the let-go) on this build.
+
 ### Claude, 2026-12-02 (Patrick's 14:56 clip on 40b731f: a cut after every stagger, a robotic snap-back)
 
 **Status: see the commit.**
