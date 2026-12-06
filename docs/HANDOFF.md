@@ -7,6 +7,31 @@ machinery runs.
 
 ## Resume here
 
+### Claude, 2026-12-06 (Patrick's 10:23 clip on b8aa23e: rises fail, the rail pit, hand forces)
+
+**Status: see the commit.** First of the clip's five items, the sinking (item 2) and the forces
+that came of it (item 3):
+- **Root cause found in CI:** a stand-in lying 0.2 m (14 u) into the ground
+  (`delirium_stand_in::set_sink`, tests only) gives the clip's pattern. New Physics' bodies are
+  put on Delirium's pose each frame while it lies, and its solver shoves them out of its own
+  floors. Seat 0.7 to 26.5 kN, hands 4.9 to 14 kN, floor 55 to 84 body weights, the drawn body
+  10.8 u in the ground. Its rise then began from inside the ground.
+- **Fix:** Delirium's own pose, lying (the pelvis under half its standing height), is drawn
+  lifted out of the ground under each body (`delirium_np::lift_out`), and New Physics' bodies are
+  put on it so. The lift comes up at most 3 m/s and goes back down at 1.5 m/s. It stops 3 u short
+  of resting on the ground (closer, the first amr rise failed), and it lifts 24 u at most (past
+  that the pelvis-under-ground refusal still applies). It never lifts a body further into a wall
+  or a box's edge (`np_body::in_walls`): a body propped on the rail's bar, lifted, went into the
+  bar at 65 to 430 kN. Over the sunk stand-in: drawn at most 2.6 u under, seat 0.7 kN, every rise
+  stands. New test `a_body_lying_sunk_into_the_ground_is_drawn_out_of_it` (10.8 u before).
+- Not done, waiting for the clip's log lines: item 1 (the failed rises, the 0.5 s pop-up, never up
+  after the AMR), item 4 (the thighs 82 degrees out from a heap, the arms 167 degrees while down),
+  item 5 (the let-go after the 17.244 9mm: 4.5 s staggering, then down at the rail). In CI a rise
+  from lying on its side sits, its thighs 25 to 40 degrees past their limits, and is given up;
+  the second try stands.
+- **Next action:** Patrick: the `[np delirium]`, `[np choice]`, `[np pose]`, `[np joints]` and
+  `[np outcome]` lines from 17 s to the end, then a clip by the rail pit on this build.
+
 ### Claude, 2026-12-06 (merge slaterain main b1f4272b..34df2b46, 17 commits)
 
 **Status: see the merge commit.** Merged exactly to 34df2b46 (#1408); 7a64a311 (#1409) and

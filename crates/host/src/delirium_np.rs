@@ -475,6 +475,8 @@ pub(crate) struct Dl {
     pub age: f32,
     /// The joint that was farthest out of the skeleton's limits (for the log).
     worst: &'static str,
+    /// How far Delirium's own pose is drawn lifted out of the ground (game units, [`lift_out`]).
+    lift: f32,
 }
 
 /// The ground's height field: points a side, metres apart (3.5 m square around the pelvis).
@@ -568,6 +570,57 @@ pub(crate) const POSE_JUMP: f32 = 25.0;
 /// sank a few units a frame, never a jump, to 36 and then 664 units under the floor, and New
 /// Physics was left with it there (Patrick's 18:52 clip).
 pub(crate) const UNDER_GROUND: f32 = 12.0;
+
+/// Delirium's own pose (hit, lying, dead) is drawn lifted out of the ground under each body when
+/// it lies in it: Patrick's 10:23 clip, its body sunk into the rail pit's rocks (the pelvis 12 to
+/// 18 units under), New Physics' bodies put on that pose read 89 kN on the hands, 122 kN on the
+/// seat and 660 kN on a wall (shoved out of its floors each step), its rise began from inside the
+/// ground and flung the body. Lifted at most [`LIFT_MOST`] (game units; past it the pose is refused
+/// as sunk, [`UNDER_GROUND`]), at most [`LIFT_RATE`] (m/s: up, then down) a frame, never past
+/// [`LIFT_SLACK`] (game units) of resting on the ground.
+pub(crate) const LIFT_MOST: f32 = 24.0;
+pub(crate) const LIFT_RATE: (f32, f32) = (3.0, 1.5);
+pub(crate) const LIFT_SLACK: f32 = 3.0;
+/// Lifted only lying: the pelvis under this share of its standing height.
+pub(crate) const LIFT_LYING: f32 = 0.5;
+
+/// Delirium's pose `drawn` (each body's node's world, game units) lifted out of the ground
+/// `floors` (each body's, world metres), never further into a wall beside a body (`walls`, as
+/// [`ragdoll_core::np_body::in_walls`] has them: a body propped on a rail's bar lifted into the
+/// bar read 400 kN on the spine), `lift` the lift it had (game units), `dt` seconds on: the pose
+/// drawn and the lift now.
+pub(crate) fn lift_out(
+    drawn: &[(M3, V3)],
+    floors: &[Plane],
+    (walls, edges): ((&[Vec<Plane>], &[Vec<f32>], &[Vec<f32>]), &[Edge]),
+    lift: f32,
+    dt: f32,
+) -> (Vec<(M3, V3)>, f32) {
+    let m = crate::new_physics::model();
+    let raised = |by: f32| -> Vec<(M3, V3)> {
+        drawn
+            .iter()
+            .map(|(r, t)| (*r, [t[0], t[1], t[2] + by]))
+            .collect()
+    };
+    let states = m.states_from_nodes(drawn);
+    let mut need = (ragdoll_core::np_body::sunk_under(m, &states, floors) * UNITS - LIFT_SLACK)
+        .clamp(0.0, LIFT_MOST);
+    if need > 0.0 {
+        let walled = |by: f32| {
+            ragdoll_core::np_body::in_walls(m, &m.states_from_nodes(&raised(by)), walls, edges)
+        };
+        let before = walled(0.0) + LIFT_SLACK / UNITS;
+        need = [1.0, 0.75, 0.5, 0.25, 0.0]
+            .into_iter()
+            .map(|k| k * need)
+            .find(|&by| walled(by) <= before)
+            .unwrap_or(0.0);
+    }
+    let dt = dt.max(0.0);
+    let lift = lift + (need - lift).clamp(-LIFT_RATE.1 * UNITS * dt, LIFT_RATE.0 * UNITS * dt);
+    (raised(lift), lift)
+}
 
 /// How far `at` (game units) is sunk under the ground: the ground the game's collision has over
 /// it (cast down from over it), unless a cast up from it meets something first (it lies under a
@@ -969,6 +1022,7 @@ impl Dl {
             glitch: 0,
             limited: 0.0,
             limit_in: 0.0,
+            lift: 0.0,
             np_for: 0.0,
             ease: None,
             target: None,
@@ -2092,6 +2146,8 @@ pub(crate) fn frame_for(
         floor / UNITS,
         d.origin,
     );
+    // Each body's floor as this frame began, for the lift out of the ground ([`lift_out`]).
+    let floors_now: Vec<Plane> = floors.to_vec();
     if d.frames == 0 {
         d.standing = slot
             .standing
@@ -2176,6 +2232,27 @@ pub(crate) fn frame_for(
         }
         d.limited = d.limited.max(out);
         drawn = inside;
+    }
+    // Delirium's own pose drawn out of the ground (and New Physics' bodies put on it so), lying
+    // (else let down again): propped standing on a rail's bar with its feet sunk, lifted, the
+    // body went up into the bar (the CI's `rail-amr` over a stand-in sunk into the ground: 65 to
+    // 430 kN on the spine).
+    let lying = drawn
+        .get(m.root)
+        .is_some_and(|p| p.1[2] - floor < LIFT_LYING * d.standing);
+    if !follows && (lying || d.lift > 0.0) {
+        let (out, lift) = lift_out(
+            &drawn,
+            if lying { &floors_now } else { &[] },
+            (
+                (&np.body_walls, &np.body_wall_tops, &np.body_wall_bottoms),
+                &np.edges,
+            ),
+            d.lift,
+            dt,
+        );
+        drawn = out;
+        d.lift = lift;
     }
     // Back on Delirium's own body from New Physics' rise pose: the two differ a little (its parts
     // put on that pose, stepped, the skeleton made again from them), eased out over a moment,

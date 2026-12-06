@@ -1622,6 +1622,77 @@ fn invert(m: &M3) -> M3 {
     co.map(|x| x / det)
 }
 
+/// How far (m, straight up) any capsule lies under the floor under its body at most (each body's
+/// ends against `floors[i]`, in the states' frame; a floor facing up less than half way is no
+/// floor here); 0 or less when none is under.
+pub fn sunk_under(m: &Model, states: &[State], floors: &[Plane]) -> f32 {
+    m.bodies
+        .iter()
+        .zip(states)
+        .zip(floors)
+        .filter(|(_, fl)| fl.n[2] > 0.5)
+        .flat_map(|((b, s), fl)| {
+            b.ends.map(|e| {
+                let p = add(s.x, qrot(s.q, sub(e, b.com)));
+                (b.radius - dot(sub(p, fl.p), fl.n)) / fl.n[2]
+            })
+        })
+        .fold(f32::NEG_INFINITY, f32::max)
+}
+
+/// How far (m) any capsule lies inside a wall beside its body at most (each body's ends against
+/// its own walls `walls[i]` between their bottoms and tops, in the states' frame, at most 0.4 m
+/// behind a face) or inside a box or past an edge of `edges` (as the step holds them out:
+/// [`box_side`]); 0 when none is.
+pub fn in_walls(
+    m: &Model,
+    states: &[State],
+    (walls, tops, bottoms): (&[Vec<Plane>], &[Vec<f32>], &[Vec<f32>]),
+    edges: &[Edge],
+) -> f32 {
+    let mut most = 0.0f32;
+    for (b, s) in m.bodies.iter().zip(states) {
+        for e in b.ends {
+            let c = add(s.x, qrot(s.q, sub(e, b.com)));
+            for ed in edges {
+                let gap = match box_side(c, c, ed) {
+                    Some((_, gap)) => gap,
+                    None => {
+                        let t = dot(sub(c, ed.p), ed.dir).clamp(-ed.reach, ed.reach);
+                        length(sub(c, add(ed.p, scale(ed.dir, t))))
+                    }
+                };
+                most = most.max(b.radius - gap);
+            }
+        }
+    }
+    for (i, (b, s)) in m.bodies.iter().zip(states).enumerate() {
+        for (k, w) in walls.get(i).into_iter().flatten().enumerate() {
+            let top = tops
+                .get(i)
+                .and_then(|t| t.get(k))
+                .copied()
+                .unwrap_or(f32::INFINITY);
+            let bottom = bottoms
+                .get(i)
+                .and_then(|t| t.get(k))
+                .copied()
+                .unwrap_or(f32::NEG_INFINITY);
+            for e in b.ends {
+                let p = add(s.x, qrot(s.q, sub(e, b.com)));
+                if p[2] > top || p[2] < bottom {
+                    continue;
+                }
+                let depth = b.radius - dot(sub(p, w.p), w.n);
+                if depth > 0.0 && depth < b.radius + 0.4 {
+                    most = most.max(depth);
+                }
+            }
+        }
+    }
+    most
+}
+
 /// The lowest point of any capsule (world, metres).
 pub fn lowest_point(m: &Model, states: &[State]) -> f32 {
     m.bodies

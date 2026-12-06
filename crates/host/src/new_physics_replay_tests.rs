@@ -535,3 +535,23 @@ fn replay_from_the_file() {
     let (failed, _) = run_all(&scenarios, KNOWN_OPEN);
     assert!(failed.is_empty(), "failed: {failed:#?}");
 }
+
+/// Patrick's 10:23 clip on b8aa23e: Delirium's body lying sunk into the rail pit's rocks (the
+/// pelvis 12 to 18 units under), New Physics' bodies put on it reading 89 kN on the hands and
+/// 122 kN on the seat, its rise begun from inside the ground. Over a stand-in that lies 0.2 m
+/// (14 units) into the ground, the knockdowns on open ground are drawn out of it (never more
+/// than 5 units under, as every other scenario), and every other check holds: each still stands,
+/// never down again of its own (before: 10.8 units under, the body drawn in the ground).
+#[test]
+fn a_body_lying_sunk_into_the_ground_is_drawn_out_of_it() {
+    let names = ["amr-standing", "rise-knockdown", "heavy-rises"];
+    let scenarios: Vec<Scenario> = physics_replay::synthetic()
+        .into_iter()
+        .filter(|s| names.contains(&s.name.as_str()))
+        .collect();
+    assert_eq!(scenarios.len(), names.len());
+    crate::delirium_stand_in::set_sink(0.2);
+    let (failed, _) = run_all(&scenarios, &[]);
+    crate::delirium_stand_in::set_sink(0.0);
+    assert!(failed.is_empty(), "failed: {failed:#?}");
+}

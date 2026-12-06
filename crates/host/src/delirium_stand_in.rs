@@ -17,6 +17,14 @@ use std::sync::OnceLock;
 
 thread_local! {
     static ON: Cell<bool> = const { Cell::new(false) };
+    static SINK: Cell<f32> = const { Cell::new(0.0) };
+}
+
+/// Lying (limp or rising), the stand-in's parts rest this far (m) into the ground under them, as
+/// Delirium's body sank into the rocks of Patrick's 10:23 clip (the pelvis 12 to 18 units under):
+/// 0 on every other test.
+pub fn set_sink(m: f32) {
+    SINK.with(|s| s.set(m));
 }
 
 /// Bodies go to the stand-in on this thread (as if Delirium ran).
@@ -150,12 +158,17 @@ impl StandIn {
     /// down onto it as well (at most [`SETTLE`] m/s), so it lies on the ground, never propped
     /// over it.
     fn onto_ground(&mut self, dt: f32) {
+        let sink = if matches!(self.state, State::Lying) {
+            SINK.with(Cell::get)
+        } else {
+            0.0
+        };
         let lift = self
             .parts
             .iter()
             .filter_map(|p| {
                 self.ground(p.translation)
-                    .map(|g| g + RADIUS - p.translation.z)
+                    .map(|g| g + RADIUS - sink - p.translation.z)
             })
             .reduce(f32::max)
             .unwrap_or(0.0);
