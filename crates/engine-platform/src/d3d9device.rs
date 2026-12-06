@@ -10867,8 +10867,8 @@ pub(crate) mod tests {
         super::super::d3d9real::TEST_WGPU_DRAWS.with(|t| t.set(Some(true)));
         // `NV_NATIVE_DRAW=0` on this thread: the tests turn the sections (`Section::open`,
         // `pass_for_tests`) and the resources (`resources_for_tests`) on where they test them, so
-        // the default (on since PR 1.3, `the_default_draws_natively_where_wgpu_alone_draws`) changes
-        // none of them.
+        // the default (on since PR 1.3, kept on by the fork,
+        // `the_default_draws_natively_where_wgpu_alone_draws`) changes none of them.
         engine_core::native_draw::wanted_for_tests(Some(false));
         let mut w = bulk_world(true);
         let (dev, vb, decl, ib) = (w.dev, w.vertex[0], w.declarations[0], w.index[0]);
@@ -14979,11 +14979,12 @@ pub(crate) mod tests {
         res::trap_stops_for_tests(Some(true));
     }
 
-    /// DESIGN F PR 1.3: `NV_NATIVE_DRAW` unset is on. Where wgpu alone draws, a world-draw half's
-    /// section and a pass's open and the resources are made natively; `NV_NATIVE_DRAW=0` keeps the
-    /// old way, and so does the real Direct3D 9 drawing (`NV_D3D9=real`, the tee, Windows'
-    /// fallback) whatever the switch says. PR 4.3's textures are made natively only with
-    /// `NV_NATIVE_TEXTURES` as well (off by default until a quiet comparison clears them).
+    /// DESIGN F PR 1.3: `NV_NATIVE_DRAW` unset is on (the fork keeps it on; upstream turned it off
+    /// on 2026-12-05). Where wgpu alone draws, a world-draw half's section and a pass's open and the
+    /// resources are made natively; `NV_NATIVE_DRAW=0` keeps the old way, and so does the real
+    /// Direct3D 9 drawing (`NV_D3D9=real`, the tee, Windows' fallback) whatever the switch says.
+    /// PR 4.3's textures are made natively only with `NV_NATIVE_TEXTURES` as well (off by default
+    /// till a quiet comparison clears them).
     #[test]
     fn the_default_draws_natively_where_wgpu_alone_draws() {
         use super::super::d3d9resource as res;
@@ -15059,7 +15060,7 @@ pub(crate) mod tests {
         nd::wanted_for_tests(Some(false));
         assert!(
             default || std::env::var_os("NV_NATIVE_DRAW").is_some(),
-            "unset is on"
+            "NV_NATIVE_DRAW unset is on"
         );
         assert!(
             !textures || std::env::var_os("NV_NATIVE_TEXTURES").is_some(),

@@ -8,12 +8,14 @@ part of the work stands and what comes next, so that anyone can pick up an area.
 ## 1. Where the project stands
 
 The whole game runs on its translated code: all 47,770 functions of `FalloutNV.exe` 1.4.0.525 are
-translated into Rust, and 5,106 of them also have a native Rust rewrite (42,664 left, in 628
-batches, none finished yet; `cargo run -p nvinspect --bin native-batches -- summary` on main
-`ceda8be8c`). Release 1.0.1 is out for Windows, Linux and macOS. Bug fixes are on by default (the
-"fixes" preset); the "vanilla" preset is the original. The game draws with wgpu (Vulkan, Direct3D 12
-or Metal), and most of its drawing now reaches the renderer without going through the modelled
-Direct3D 9 device (section 4). xNVSE, JIP LN NVSE and UI Organizer are built in.
+translated into Rust, and 6,648 of them also have a native Rust rewrite (41,122 left, in 628
+batches, 18 of them finished; `cargo run -p nvinspect --bin native-batches -- summary` with
+#1359's pathfinding, #1393's SpeedTree and #1395's magic in). Releases for Windows, Linux and
+macOS are on the [Releases page](https://github.com/slaterain/nv-rs/releases). Bug fixes are on by
+default (the "fixes" preset); the "vanilla" preset is the original. The game draws with wgpu
+(Vulkan, Direct3D 12 or Metal) through a modelled Direct3D 9 device; native drawing, which skips
+that device, is built but off by default (section 4). xNVSE, JIP LN NVSE and UI Organizer are
+built in.
 
 ## 2. Build, test and run
 
@@ -30,9 +32,9 @@ Direct3D 9 device (section 4). xNVSE, JIP LN NVSE and UI Organizer are built in.
 What those pages don't say yet:
 
 - **Finding which part broke something.** Turn parts off one at a time: `NV_TYPED=off` (no native
-  code: the translation runs everywhere), `NV_TYPED=<family>:off` (one native family),
-  `NV_NATIVE_DRAW=0` (drawing through the modelled Direct3D 9 device, as before section 4's work)
-  and `NV_PRESET=vanilla` (no fixes). If the bug goes away, it is in that part.
+  code: the translation runs everywhere), `NV_TYPED=<family>:off` (one native family) and
+  `NV_PRESET=vanilla` (no fixes). If you turned native drawing on (section 4), leave
+  `NV_NATIVE_DRAW` unset again. If the bug goes away, it is in that part.
 
 ## 3. Native code
 
@@ -80,8 +82,6 @@ counts, not timings):
 
 - the distant terrain's per-frame walk `006fa6a0`, `006fa6d0`, `006fa820`, `006fa860` (env-004);
 - the task queue's push and run, `006c61b0` (unplaced-a-010) and `0087b990` (misc-017);
-- the map step `006b7f20` (pathfinding-004);
-- `00408860` (magic-013);
 - `00629ab0` (env-006), `00822780` (magic-009), `00561440` (cell-038), `0056d5b0` (cell-041);
 - the cell's world space getter `0054ddd0` (cell-033) and `005497a0` (cell-032), once the other
   families' test worlds stop standing in for them.
@@ -105,9 +105,7 @@ its test failed when the pair joined the family. Next, by calls a frame estimate
   the entry rows of `scene/mod.rs`. They behave the same, since the calls are routed to the scene
   code; switch them to direct calls when you touch those files;
 - `UpdateBSTreeNode` `0066c160` (env-016);
-- the angle helpers `004b13c0`, `004b1480`, `004b15e0` (forms-012);
-- `GetTransitionValues` `00b0c8d0` and the leaf geometry `00b0ad00` (speedtree-007). Issue #1328
-  claims that file: ask there first.
+- the angle helpers `004b13c0`, `004b1480`, `004b15e0` (forms-012).
 
 **What the batches taught.** Take every call address from the executable's CALL at that site, and
 check it is a function start. A test world needs the executable's real shapes: a stand-in for a
@@ -119,16 +117,26 @@ memory (a missing one read as 0 turned every matrix into the identity and hid a 
 When a planted fault survives, find out why before calling the tests good, and never commit while
 a fault is planted.
 
-**Contributors' native pull requests** waiting for review: pathfinding (#1271, #1306 to #1317,
-#1324, #1326, #1327, #1346, #1352, and the draft #1359 gathering 18 of them), Havok and the C
-runtime (#1361), SpeedTreeRT (#1368).
+**Contributors' native pull requests.** Pathfinding is native. #1359, which gathers 18 earlier
+pull requests (#1271, #1306 to #1317, #1324, #1326, #1327, #1346 and #1352), went in on top of
+#1388 (95 unplaced functions, 78 of them in pathfinding). Thirteen of its natives wait for tests
+that reach their main paths (section 6). Havok and the C runtime (#1361) is still open. #1361's
+second review found it not ready: making `operator new` (`00401000`)
+native trips the one-side-only guard in suites that put their own stand-in there (three tests of
+`typed_ai_low_process` fail), seven callers still call converted functions directly, and its
+fixtures leave four of the game's paths uncompared (`updateCollisionFilterOnEntity`'s kept pair,
+`getClosestPoints`' broad-phase loop, which runs once, `addConstraint` adding an action not yet
+in a world, and the SSE2 `log10` core, which runs on zeroed tables). SpeedTreeRT is native: its
+first half in #1368, its second half (`speedtree-007`) in #1380. #1391 made the tests cheaper to
+run: on its author's fork a full CI run went from 12.6 to 3.6 Windows runner-hours.
 
 ## 4. Renderer: taking Direct3D 9 out
 
 The game's drawing code still calls a modelled Direct3D 9 device, which turns each call into wgpu
 work on the render side. Stage by stage, those calls are replaced by "native" ones that go straight
-to the renderer. Native drawing is on by default (`NV_NATIVE_DRAW`, on unless `0`, `off`, `false`
-or `no`; since #1336) whenever wgpu alone draws, the drawing stream isn't being recorded
+to the renderer. Native drawing is off by default: it was on from #1336 until the final release,
+which turned it off because the stutter question below was never settled. With `NV_NATIVE_DRAW=1`
+it takes effect whenever wgpu alone draws, the drawing stream isn't being recorded
 (`NV_D3D9_RECORD`) and the experimental world-draw thread (`NV_DRAW_THREAD`, `bWorldDrawThread`,
 off in every preset) is off. The launcher's "Drawing thread" row (`bRenderThread`) is another
 thread and doesn't affect it. `NV_NATIVE_DRAW_CHECK=1` stops a run at any use of the old
@@ -138,16 +146,16 @@ Done: stage 0, one executor for every draw (#1245, #1259); stage 1, the world dr
 #1268, #1272, #1273, #1276); stage 2, shadows, water, first person and the extra scenes (#1278,
 #1282, #1286); stage 3, image space, 3D menus, the interface, loading screens and movies (#1290,
 #1297); stage 4's shaders and vertex declarations (#1303), vertex and index buffers (#1319) and
-textures (#1371; made natively only with `NV_NATIVE_TEXTURES=1`, off by default until the
-stutter question below is settled). Comments in the drawing code cite sections of a design note
-("DESIGN F", "B.10") that was never added to the repository; the descriptions of the pull
-requests above hold what each stage built.
+textures (#1371; made natively only with both `NV_NATIVE_DRAW=1` and `NV_NATIVE_TEXTURES=1`,
+off by default until the stutter question below is settled). Comments in the drawing code cite
+sections of a design note ("DESIGN F", "B.10") that was never added to the repository; the
+descriptions of the pull requests above hold what each stage built.
 
 What is left, in order, one small pull request each:
 
-1. **Textures on by default** (after PR 4.3, #1371, which merged with them off): settle the
-   stutter question below with a quiet A/B and stepped picture runs, then turn them on in a small
-   pull request.
+1. **Native drawing and textures on by default**: settle the stutter question below with a quiet
+   A/B and stepped picture runs, then turn native drawing back on, and textures after it, each in a
+   small pull request.
 2. **Render targets and depth surfaces** (PR 4.4): rendered textures, `CreateRenderTarget`,
    `CreateDepthStencilSurface`, `StretchRect`, `ColorFill`, `UpdateTexture`,
    `GetRenderTargetData`, and the read-backs (save-game screenshots, the local map, JIP's minimap).
@@ -173,26 +181,27 @@ three things per kind (the native object answers as the device's own; the old in
 without the check the run goes on).
 
 **The open stutter question.** In an A/B on a busy machine, both runs with everything native
-(textures included) stuttered more in Doc Mitchell's house than both runs with `NV_NATIVE_DRAW=0`
+(textures included) stuttered more in Doc Mitchell's house than both runs with native drawing off
 (83 and 141 hitches against 9 and 1), although typical frames matched. The hitch lines named no
 texture creation, lock wait or shader compile; whole stages ran long. Texture creations are not
 timed, so they are not ruled out. To settle it:
 
 - time texture creations in the hitch log;
 - on an otherwise idle machine, load the same save in Doc Mitchell's house and walk the same path
-  out to the Goodsprings street, three runs each with textures off, with `NV_NATIVE_TEXTURES=1`,
-  and with `NV_NATIVE_DRAW=0`, interleaved. Compare the `hitch:` lines in the game log (or
-  `hitches.txt` in an F12 report) for the time in Doc's house, by the cause each names, and check
-  that each textures-on run printed its `NV_NATIVE_TEXTURES (on)` line;
+  out to the Goodsprings street, three runs each with `NV_NATIVE_DRAW=1`, with `NV_NATIVE_DRAW=1`
+  and `NV_NATIVE_TEXTURES=1`, and with neither (the default), interleaved. Compare the `hitch:`
+  lines in the game log (or `hitches.txt` in an F12 report) for the time in Doc's house, by the
+  cause each names, and check that each textures-on run printed its `NV_NATIVE_TEXTURES (on)` line;
 - compare pictures too: load the save and leave the controls alone, so every run shows the same
   view at the same frame numbers. Use stepped threads (`bSteppedThreads=1`) with `NV_SHOT=<folder>`
   and the same `NV_SHOT_LIST` frame numbers in each run, off against on, with an off-against-off
   control.
   `NV_NATIVE_DRAW_CHECK`'s "0 differed" count covers draws, not texture contents.
 
-If native textures stutter no more than the old way, turn them on by default in a small pull
-request (engine-core `native_draw::textures_wanted`: `parse_wanted` instead of `parse`; update
-engine-platform's `the_default_draws_natively_where_wgpu_alone_draws`).
+If native drawing stutters no more than the old way, turn it on by default in a small pull request
+(engine-core `native_draw::wanted`: `parse_wanted` instead of `parse`; update engine-platform's
+`native_drawing_is_off_by_default_and_follows_its_switch`), then textures the same way
+(`native_draw::textures_wanted`).
 
 ## 5. Fixes and crashes
 
@@ -224,24 +233,22 @@ systems were planned as their own pull requests on this row; none is open yet. A
 - #1283: Quit hangs on Linux. Not reproduced on main (Linux under WSL, software Vulkan, with and
   without sound); the reporter's scripted runs fit the game's confirmation boxes. Their first case
   (the pause menu's Quit after several minutes outdoors, Tale of Two Wastelands, NVIDIA under
-  Wayland, release 1.0.1) is untested. No one from the project has replied on the issue yet. What
-  would help most is that run's log and a backtrace of the stopped process
-  (`gdb -p <pid> -batch -ex 'thread apply all bt 40'`). While looking into it, the Credits screen
-  once crashed in a race, fixed by #1366, and once hung inside the software Vulkan driver itself
-  (lavapipe), with no lock of nv-rs's involved; that hang was not chased.
+  Wayland, release 1.0.1) is untested. The reply on the issue asks the reporter to try it with the
+  next release (now 1.1); what would help most is that run's log and a backtrace of the stopped
+  process (`gdb -p <pid> -batch -ex 'thread apply all bt 40'`). While looking into it, the Credits
+  screen once crashed in a race, fixed by #1366, and once hung inside the software Vulkan driver
+  itself (lavapipe), with no lock of nv-rs's involved; that hang was not chased.
 - #1115: the game doesn't start for one player since 1.0 (the pre-release works for them). Their
   logs are attached and not yet answered; one shows wgpu drawing with Microsoft Basic Render
   Driver (no graphics card driver in use).
-- #1117: stopped after the opening film with `bHavokDebug=1` in Fallout.ini; fixed in 1.0.1 and
-  the reporter confirmed, so it can be closed.
 - Not crashes: #376 (GOG's older build 12010 is refused; the current GOG build works since #764),
   #402 (frame rate drops after alt-tab), #318 (OBS Game Capture glitches in borderless
   fullscreen).
 
 ## 6. Known gaps from reviews
 
-Lows and nits that reviews of merged pull requests (and issue #1362) found, and that no one has
-fixed yet. Each is small; none changes what a player sees.
+Lows and nits that reviews of merged pull requests found, and that no one has fixed yet. Each is
+small; none changes what a player sees.
 
 - #1367, `crates/engine-typed/src/game_update/cells.rs`: no test reaches the in-place answer for
   slot 0x1e0 holding `00567050`.
@@ -268,12 +275,23 @@ fixed yet. Each is small; none changes what a player sees.
   still pass.
 - #1369, engine-fallout-cell `tesanimgroup.rs`: `sounds` locals in `005f4bd0` and `005f4c00` hold
   the items; no unit test pins the note parser's call of `005f38d0`.
-- #1362, `crates/engine-core/src/typed/diff.rs`: under `allow_nan_payloads`, a -1 (any word from
-  0xffff0000 up) in memory or in a plain word still hides the word below it (#1369 fixed that for
-  words behind a stack word only); the last page's `page + 0x1000` overflows, and a panic in the
-  harness's own code at a call is recorded as an expected stop.
-- #1369, the same file: behind a stack word, words such as 0x7fffffff (`i32::MAX`) still read as
-  NaNs and hide the word below.
+- #1369, `crates/engine-core/src/typed/diff.rs`: under `allow_nan_payloads`, words such as
+  0x7fffffff (`i32::MAX`) still read as NaNs and hide the word below, in memory and call arguments
+  as well as behind a stack word.
+- #1385, the same file: under `allow_nan_payloads`, words from 0xffb70000 up that differ only in
+  bits 19 and 22 compare alike, so -1 reads like 0xffbfffff, 0xfff7ffff and 0xffb7ffff. The
+  option's doc says small negative integers are kept, and the tests show the merge only as a NaN
+  quieted into one (0xffbf1234 against 0xffff1234), not as an integer meeting a NaN-like word;
+  `canonical_nans`' note that it follows `reads_as_float` no longer holds for those words.
+- #1380, `crates/engine/tests/typed_speedtree_rt1.rs`: the `construct_instance` fixture gives only
+  +0x1C a signalling NaN, so a plain word copy of +0x20 to +0x28 would pass.
+  `typed_dispatch/scene_trees.rs` lost its leaf and billboard alpha rows that cross a byte.
+- #1384, `startmenu/pause_backdrop.rs`: the tests cover only the size arithmetic. Nothing runs the
+  mesh rebuild, checks that the original arrays stay untouched or that a second opening changes
+  nothing, and there is no row on and off test as `fader_cover.rs` has. The code sits in the
+  StartMenu translation unit (marked as a fixes-preset row) instead of `crates/host`.
+- #1381, `crates/engine-platform/src/dinput.rs`: a buffered mouse gets button events but no motion
+  events. The game buffers only the keyboard, so nothing reads them today.
 - #1039, `crates/host/src/crash_fixes/mod.rs`: says each part is reached "on every path", but four
   direct calls remain, on paths that don't need their part.
 - #1039, `crates/nv-launcher/src/settings.rs`: `pending_line`'s comment says a row with no line
@@ -295,6 +313,55 @@ fixed yet. Each is small; none changes what a player sees.
 - #1371, engine-core `native_draw.rs` and engine-platform `d3d9resource.rs`: no picture comparison
   of native textures against the old way yet, and the off path costs a little more than the "one
   load" that `native_draw.rs`'s comments (`texture_call`'s among them) say.
+- #1388, `crates/engine/tests/typed_pathing.rs`: no navmesh bounds test puts a point exactly on a
+  bound, so `contains` and `offset` in `navmesh_bounds.rs` would pass with `<=` changed to `<`.
+- #1388, `crates/engine-typed/src/forms/package_record.rs`: swaps the duration word's bytes itself,
+  where `navmesh_bounds.rs` calls `00401080` by address for the same thing.
+- #1391, `crates/engine-core/src/typed/diff.rs`: the page-hash cache is bounded by pages, not
+  bytes. At worst it holds 4,096 pages with 4 contents each, 64 MiB per test thread.
+- #1391, `crates/engine/tests/typed_interface/arena.rs`:
+  `seeded_bytes_are_the_words_written_one_by_one` checks the four blocks' bytes but not where the
+  world writes them, so swapping the two 1 MB blocks would pass.
+- #1359, `crates/engine-typed/src/pathing/`: thirteen natives stay unregistered until tests reach
+  their main paths. Ten are the detailed path build (`006ca0e0`, `006ca500`, `006ca850`,
+  `006caa40`, `006cac90`, `006cb050`, `006cb950`, `006cc5e0`, `006cde50`, `006ce2d0`), which its
+  `pb26` tests don't reach; the others are `006d3b40`, `006d4120` and `006d4570`. Also unregistered:
+  13 natives in `obstacle.rs` and 26 in `location.rs` that no test reaches, and about 100 older
+  copies superseded when #1352's layout was kept. Give them tests or delete them.
+- #1359, `crates/engine/tests/typed_pathing.rs`: fixtures that leave paths uncompared.
+  `slos_is_goal_node` never runs the request-points loop or the closest-node update.
+  `mc_get_node_connections` runs only with a maximum distance of 0, `pov29_walk_arc_fits` only with
+  direction 0 (and only on the other threads' word), and `manager_update` with no tasks queued.
+- #1359, the same family: `smoother_pov.rs` calls seven natives by Rust path instead of through
+  `typed_call!`. Some float chains (`smoother_pov.rs`, `search_flee.rs`, `los.rs`) are worked out
+  in doubles and narrowed once. That equals the x87 on the pathing threads' 53-bit word, but on the
+  main thread a stored float can differ by one unit in the last place, and the tests allow that.
+- #1359, engine-fallout-pathfinding: about 310 translation sites in 17 files still call registered
+  natives by Rust path, so the callee's translation runs where its native should (the same
+  behaviour). About 290 of them are inside translations of registered natives, so they run only
+  with the family off (the most in `pathingsolution.rs`, `pathsmootherpov.rs`,
+  `teleportdoorsearch.rs`, `pathinglosgridmap.rs`, `navmeshpovsearch.rs` and `navmesh_util.rs`).
+  Most of the about 20 that run in play are in `navmeshsearch.rs`, inside the translations of
+  `006a6b70`, `006a6ef0` and `006a6fa0`, which have no native registered.
+  Two `navmesh_util.rs` callees, `0069b6d0` and `006967c0`, are listed as plain callees in the
+  tests instead. Others are `pathfind.rs` (`006d5320`) and `pathbuilder.rs` (`006cdb40`,
+  twice). `006cdb40` takes a location by value, so its call by address needs the 0x28-byte copy
+  on the stack. In `navmeshrender.rs`, two calls to `006a5ec0` name the translation directly.
+  `pathsmootherpov.rs` passes `fn_006b3180` and `fn_006b31a0` as values.
+- Three `typed_pathing` tests take about an hour or more each in a debug build: `pov29_run`,
+  `b28_draw_arc` and `b28_run_pov_search`. They pass. The time goes to the Diff harness: under a
+  float tolerance (`float_ulps`) it walks all mapped memory at every logged call, without the
+  page-hash cache the exact comparison uses. In `b28_run_pov_search` a run takes about 60 ms under
+  the other threads' word and about 8 s under the main thread's word, the half that has the
+  tolerance. CI doesn't run engine's integration tests. Caching that walk by page would make all
+  three quick.
+- `typed_pathing`'s `reregister_moved` never reaches `006c4d30`'s delay check: every position its
+  word input gives reads as a float too small to count as moved. Only
+  `reregister_moved_delay_at_thread_precision` compares the path where an obstacle is due.
+- In the `b28_` tests of `typed_pathing`, the vertex-handle lists (vtable `0106b460`) get their
+  buffer from the shared allocate stand-in, 4 bytes per element where an element is 8. Both sides
+  share the buffer, so it can't fail a test falsely, but a third handle would land past it. An
+  allocate slot of 8 bytes per element for that vtable would fix it.
 
 ## 7. How changes get reviewed and merged
 

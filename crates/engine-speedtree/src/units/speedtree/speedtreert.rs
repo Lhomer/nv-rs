@@ -304,7 +304,7 @@ pub fn c_speed_tree_rt_compute(
             let lighting = e.get(this, CSpeedTreeRT::m_pLightingEngine);
             // `CLightingEngine` +0x38 is `m_eLeafLightingMethod` (Xbox PDB).
             if e.mem.u32(lighting.addr() + 0x38) == 1 {
-                fn_00b08cc0(e, this);
+                e.call(0x00b0_8cc0, &args![this]);
             }
             let engine = e.get(this, CSpeedTreeRT::m_pEngine).addr();
             let wind = e.get(this, CSpeedTreeRT::m_pWindEngine);
@@ -371,7 +371,7 @@ pub fn c_speed_tree_rt_compute(
                     e.call(0x00b2_fc50, &args![geometry, local]);
                     let collision = e.get(this, CSpeedTreeRT::m_pCollisionObjects);
                     if !collision.is_null() {
-                        fn_00b04db0(e, collision, local);
+                        e.call(0x00b0_4db0, &args![collision, local]);
                     }
                 });
             }
@@ -415,16 +415,16 @@ pub fn c_speed_tree_rt_compute(
                 let sizes = e.get(this, CSpeedTreeRT::m_pTreeSizes).addr();
                 let best = f64::from(best);
                 fstp(e, sizes + 0x18, x87_add(best, best));
+                if !e.get(this, CSpeedTreeRT::m_pProjectedShadow).is_null() {
+                    e.call(0x00b0_cdd0, &args![this]);
+                }
+                e.call(0x00b0_d5f0, &args![this]);
+                e.set(this, CSpeedTreeRT::m_bTreeComputed, 1);
                 e.call(TRIVIAL_DESTRUCTOR, &args![extents.addr() + 0x18]);
                 e.call(TRIVIAL_DESTRUCTOR, &args![extents]);
             });
-            if !e.get(this, CSpeedTreeRT::m_pProjectedShadow).is_null() {
-                c_speed_tree_rt_compute_self_shadow_tex_coords(e, this);
-            }
-            fn_00b0d5f0(e, this);
-            e.set(this, CSpeedTreeRT::m_bTreeComputed, 1);
         } else {
-            c_speed_tree_rt_set_error(e, 0x010a_4998);
+            e.call(0x00b0_9270, &args![0x010a_4998]);
         }
     });
     e.get(this, CSpeedTreeRT::m_bTreeComputed)
@@ -471,16 +471,12 @@ layout! {
 /// the element pointer (`+4`). The test calls the invalid-parameter path when the proxy is
 /// null or the pointer is not below the vector's end pointer (`+0x10`).
 fn check_iterator_in_range(e: &mut Engine, iterator: u32) {
-    let proxy = e.mem.u32(iterator);
-    if proxy == 0 {
+    if e.mem.u32(iterator) == 0 {
         e.call(INVALID_PARAMETER, &args![]);
     }
-    // A null proxy reads the vector through address 0, as the exe does.
-    let vector = if e.mem.u32(iterator) != 0 {
-        e.mem.u32(proxy)
-    } else {
-        0
-    };
+    let proxy = e.mem.u32(iterator);
+    // A null proxy leaves the vector null, so the end check reads address 0x10.
+    let vector = if proxy != 0 { e.mem.u32(proxy) } else { 0 };
     if e.mem.u32(iterator + 4) >= e.mem.u32(vector + 0x10) {
         e.call(INVALID_PARAMETER, &args![]);
     }
@@ -526,7 +522,7 @@ pub fn fn_00b04db0(e: &mut Engine, this: Ptr, matrix: Ptr) {
     // The two iterators (8 bytes each), the position (12) and the vector-times-matrix result slot
     // (12) are locals of the exe.
     e.with_stack(0x28, |e, frame| {
-        let begin = Ptr::new(frame.addr());
+        let begin = frame;
         let end = frame.addr() + 8;
         let position = frame.addr() + 0x10;
         let slot = frame.addr() + 0x1C;
@@ -538,42 +534,42 @@ pub fn fn_00b04db0(e: &mut Engine, this: Ptr, matrix: Ptr) {
             if e.call(ITERATOR_EQUAL, &args![begin, end]).bool() {
                 break;
             }
-            let for_z = fn_00b0ebb0(e, begin);
-            let for_y = fn_00b0ebb0(e, begin);
-            let for_x = fn_00b0ebb0(e, begin);
+            let for_z = e.call(0x00b0_ebb0, &args![begin]).u32();
+            let for_y = e.call(0x00b0_ebb0, &args![begin]).u32();
+            let for_x = e.call(0x00b0_ebb0, &args![begin]).u32();
             copy_float(e, position, for_x + 4);
             copy_float(e, position + 4, for_y + 8);
             copy_float(e, position + 8, for_z + 0xC);
-            let moved = fn_00b05000(e, Ptr::new(position), Ptr::new(slot), matrix);
-            copy_words(e, position, moved.addr(), 3);
+            let moved = e.call(0x00b0_5000, &args![position, slot, matrix]).u32();
+            copy_words(e, position, moved, 3);
             for axis in 0..3u32 {
-                let shape = fn_00b0ebb0(e, begin);
+                let shape = e.call(0x00b0_ebb0, &args![begin]).u32();
                 copy_float(e, shape + 4 + 4 * axis, position + 4 * axis);
             }
-            let shape = fn_00b0ebb0(e, begin);
+            let shape = e.call(0x00b0_ebb0, &args![begin]).u32();
             if e.mem.u32(shape) == 0 {
-                let shape = fn_00b0ebb0(e, begin);
+                let shape = e.call(0x00b0_ebb0, &args![begin]).u32();
                 scale_dimension(e, shape + 0x10, m);
             } else {
-                let shape = fn_00b0ebb0(e, begin);
+                let shape = e.call(0x00b0_ebb0, &args![begin]).u32();
                 if e.mem.u32(shape) == 1 {
-                    let shape = fn_00b0ebb0(e, begin);
+                    let shape = e.call(0x00b0_ebb0, &args![begin]).u32();
                     scale_dimension(e, shape + 0x10, m);
-                    let shape = fn_00b0ebb0(e, begin);
+                    let shape = e.call(0x00b0_ebb0, &args![begin]).u32();
                     scale_dimension(e, shape + 0x14, m);
                 } else {
-                    let shape = fn_00b0ebb0(e, begin);
+                    let shape = e.call(0x00b0_ebb0, &args![begin]).u32();
                     if e.mem.u32(shape) == 2 {
-                        let shape = fn_00b0ebb0(e, begin);
+                        let shape = e.call(0x00b0_ebb0, &args![begin]).u32();
                         scale_dimension(e, shape + 0x10, m);
-                        let shape = fn_00b0ebb0(e, begin);
+                        let shape = e.call(0x00b0_ebb0, &args![begin]).u32();
                         scale_dimension(e, shape + 0x14, m + 0x14);
-                        let shape = fn_00b0ebb0(e, begin);
+                        let shape = e.call(0x00b0_ebb0, &args![begin]).u32();
                         scale_dimension(e, shape + 0x18, m + 0x28);
                     }
                 }
             }
-            fn_00b0eb30(e, begin);
+            e.call(0x00b0_eb30, &args![begin]);
         }
     });
 }
@@ -663,7 +659,7 @@ pub fn fn_00b05210(e: &mut Engine, this: Ptr<CSpeedTreeRT>) -> Ptr<CSpeedTreeRT>
         made = if block.is_null() {
             Ptr::NULL
         } else {
-            fn_00b036d0(e, block, this)
+            e.call(0x00b0_36d0, &args![block, this]).ptr()
         };
     });
     made
@@ -677,7 +673,7 @@ pub fn c_speed_tree_rt_delete_transient_data(e: &mut Engine, this: Ptr<CSpeedTre
     if e.mem.u8(engine.addr() + ENGINE_TRANSIENT_DATA_INTACT) != 0 {
         e.call(0x00b2_b940, &args![engine]);
     } else {
-        c_speed_tree_rt_set_error(e, 0x010a_49f4);
+        e.call(0x00b0_9270, &args![0x010a_49f4]);
     }
 }
 
@@ -773,7 +769,7 @@ fn set_error_formatted(e: &mut Engine, format: &[u32]) {
         } else {
             text.addr() + 4
         };
-        c_speed_tree_rt_set_error(e, characters);
+        e.call(0x00b0_9270, &args![characters]);
         e.call(STRING_TIDY, &args![text, 1u32, 0u32]);
     });
 }
@@ -853,7 +849,7 @@ pub fn c_speed_tree_rt_load_tree(e: &mut Engine, this: Ptr<CSpeedTreeRT>, filena
                         let position = e.mem.u32(file + 4).wrapping_add(read);
                         e.mem.set_u32(file + 4, position);
                         if read as i32 == size {
-                            loaded = fn_00b059e0(e, this, buffer, size as u32);
+                            loaded = e.call(0x00b0_59e0, &args![this, buffer, size as u32]).u8();
                             e.call(DEALLOCATE, &args![MEMORY_MANAGER, buffer]);
                         } else {
                             let reason = last_error_text(e);
@@ -912,7 +908,7 @@ pub fn fn_00b059e0(e: &mut Engine, this: Ptr<CSpeedTreeRT>, data: u32, size: u32
         try_catch(
             e,
             |e| {
-                fn_00b06090(e, access, data, size as i32);
+                e.call(0x00b0_6090, &args![access, data, size as i32]);
                 access_alive.set(true);
                 let engine = e.get(this, CSpeedTreeRT::m_pEngine);
                 if e.call(0x00b2_b550, &args![engine, access]).bool() {
@@ -934,10 +930,18 @@ pub fn fn_00b059e0(e: &mut Engine, this: Ptr<CSpeedTreeRT>, data: u32, size: u32
                                 8000 => {
                                     e.call(0x00b2_a940, &args![lighting, access]);
                                 }
-                                9000 => c_speed_tree_rt_parse_lod_info(e, this, access),
-                                11000 => c_speed_tree_rt_parse_wind_info(e, this, access),
-                                10000 => fn_00b09960(e, this, access),
-                                12000 => c_speed_tree_rt_parse_collision_objects(e, this, access),
+                                9000 => {
+                                    e.call(0x00b0_92a0, &args![this, access]);
+                                }
+                                11000 => {
+                                    e.call(0x00b0_97e0, &args![this, access]);
+                                }
+                                10000 => {
+                                    e.call(0x00b0_9960, &args![this, access]);
+                                }
+                                12000 => {
+                                    e.call(0x00b0_a490, &args![this, access]);
+                                }
                                 13000 => {
                                     let frond_engine = e.get(this, CSpeedTreeRT::m_pFrondEngine);
                                     e.call(0x00b1_8340, &args![frond_engine, access]);
@@ -958,9 +962,15 @@ pub fn fn_00b059e0(e: &mut Engine, this: Ptr<CSpeedTreeRT>, data: u32, size: u32
                                         x87_quiet_bits(value.to_bits()),
                                     );
                                 }
-                                18000 => fn_00b0cd40(e, this, access),
-                                19000 => c_speed_tree_rt_parse_user_data(e, this, access),
-                                20000 => fn_00b0d810(e, this, access),
+                                18000 => {
+                                    e.call(0x00b0_cd40, &args![this, access]);
+                                }
+                                19000 => {
+                                    e.call(0x00b0_d500, &args![this, access]);
+                                }
+                                20000 => {
+                                    e.call(0x00b0_d810, &args![this, access]);
+                                }
                                 21000 => {
                                     let value = e.call(0x00b3_ed20, &args![access]).f32();
                                     let wind = e.get(this, CSpeedTreeRT::m_pWindEngine);
@@ -978,7 +988,7 @@ pub fn fn_00b059e0(e: &mut Engine, this: Ptr<CSpeedTreeRT>, data: u32, size: u32
                                     );
                                 }
                                 22000 => {
-                                    let flag = fn_00b06180(e, access);
+                                    let flag = e.call(0x00b0_6180, &args![access]).bool();
                                     e.set_global(TREE_FILE_FLAG, flag as u8);
                                 }
                                 _ => done = true,
@@ -992,13 +1002,13 @@ pub fn fn_00b059e0(e: &mut Engine, this: Ptr<CSpeedTreeRT>, data: u32, size: u32
                     }
                     let lighting = e.get(this, CSpeedTreeRT::m_pLightingEngine);
                     let method = e.mem.u32(lighting.addr());
-                    c_speed_tree_rt_set_branch_lighting_method(e, this, method);
+                    e.call(0x00b0_6660, &args![this, method]);
                     let lighting = e.get(this, CSpeedTreeRT::m_pLightingEngine);
                     let method = e.mem.u32(lighting.addr() + 0x38);
-                    c_speed_tree_rt_set_leaf_lighting_method(e, this, method);
+                    e.call(0x00b0_6810, &args![this, method]);
                     let lighting = e.get(this, CSpeedTreeRT::m_pLightingEngine);
                     let method = e.mem.u32(lighting.addr() + 0x78);
-                    c_speed_tree_rt_set_frond_lighting_method(e, this, method);
+                    e.call(0x00b0_69c0, &args![this, method]);
                     let engine = e.get(this, CSpeedTreeRT::m_pEngine);
                     let level = e.mem.i32(engine.addr() + 0x108);
                     e.set(this, CSpeedTreeRT::m_nBranchWindLevel, level);
@@ -1024,7 +1034,7 @@ pub fn fn_00b059e0(e: &mut Engine, this: Ptr<CSpeedTreeRT>, data: u32, size: u32
             },
             |e, thrown| {
                 if access_alive.get() {
-                    fn_00b061e0(e, access);
+                    e.call(0x00b0_61e0, &args![access]);
                 }
                 report_caught(e, thrown, NAME_LOAD_TREE);
             },
@@ -1121,10 +1131,10 @@ pub fn c_speed_tree_rt_set_tree_size(
                     ],
                 );
             } else {
-                c_speed_tree_rt_set_error(e, 0x010a_4b68);
+                e.call(0x00b0_9270, &args![0x010a_4b68]);
             }
         } else {
-            c_speed_tree_rt_set_error(e, 0x010a_4b20);
+            e.call(0x00b0_9270, &args![0x010a_4b20]);
         }
     });
 }
@@ -1140,7 +1150,7 @@ pub fn fn_00b06440(e: &mut Engine, this: Ptr<CSpeedTreeRT>) -> u32 {
         if e.mem.u8(engine.addr() + ENGINE_TRANSIENT_DATA_INTACT) != 0 {
             result = e.mem.u32(engine.addr() + 0x48);
         } else {
-            c_speed_tree_rt_set_error(e, 0x010a_4b20);
+            e.call(0x00b0_9270, &args![0x010a_4b20]);
         }
     });
     result
@@ -1183,7 +1193,7 @@ pub fn c_speed_tree_rt_set_branch_lighting_method(
             let lighting = e.get(this, CSpeedTreeRT::m_pLightingEngine);
             e.mem.set_u32(lighting.addr(), method);
         } else {
-            c_speed_tree_rt_set_error(e, 0x010a_4bd0);
+            e.call(0x00b0_9270, &args![0x010a_4bd0]);
         }
     });
 }
@@ -1204,7 +1214,7 @@ pub fn c_speed_tree_rt_set_leaf_lighting_method(
             let geometry = e.get(this, CSpeedTreeRT::m_pLeafGeometry);
             e.mem.set_u8(geometry.addr(), (method == 1) as u8);
         } else {
-            c_speed_tree_rt_set_error(e, 0x010a_4c40);
+            e.call(0x00b0_9270, &args![0x010a_4c40]);
         }
     });
 }
@@ -1225,7 +1235,7 @@ pub fn c_speed_tree_rt_set_frond_lighting_method(
             let lighting = e.get(this, CSpeedTreeRT::m_pLightingEngine);
             e.mem.set_u32(lighting.addr() + 0x78, method);
         } else {
-            c_speed_tree_rt_set_error(e, 0x010a_4cb0);
+            e.call(0x00b0_9270, &args![0x010a_4cb0]);
         }
     });
 }
@@ -1248,7 +1258,7 @@ pub fn c_speed_tree_rt_get_camera(e: &mut Engine, position: u32, direction: u32)
             e.call(MEMCPY, &args![direction, stored_direction, 0xCu32]);
         });
     } else {
-        c_speed_tree_rt_set_error(e, 0x010a_4cf8);
+        e.call(0x00b0_9270, &args![0x010a_4cf8]);
     }
 }
 
@@ -1258,8 +1268,8 @@ pub fn c_speed_tree_rt_get_camera(e: &mut Engine, position: u32, direction: u32)
 /// stored camera (`011f8e9c`, `011f8eac`; a NaN never equals) the new values are stored, the
 /// camera-dependent state is refreshed (`00b08ec0(1)`, the direction handed to `00b27080`,
 /// `00b08ec0(1)` again) and the blend `011ad124` is recomputed: the direction's z through the
-/// math function `00ec9610` (unconfirmed which: Ghidra's name for the stub is ambiguous) times
-/// the double at `010a4d90` is a pitch angle, `t = 1 - (angle - [011ad11c]) / ([011ad120] -
+/// `asin` (`00ec9610`, computed as `fpatan(x, sqrt((1+x)(1-x)))` at `00ec96c3..00ec96cf`)
+/// times the double at `010a4d90` is a pitch angle, `t = 1 - (angle - [011ad11c]) / ([011ad120] -
 /// [011ad11c])` is clamped to 0..1 (a NaN is kept), and the blend is `t * ([01023cd8] -
 /// [010a4d88]) + [010a4d88]`.
 pub fn c_speed_tree_rt_set_camera(e: &mut Engine, position: u32, direction: u32) {
@@ -1286,9 +1296,9 @@ pub fn c_speed_tree_rt_set_camera(e: &mut Engine, position: u32, direction: u32)
                 {
                     copy_words(e, CAMERA_POSITION, new_position, 3);
                     copy_words(e, CAMERA_DIRECTION, new_direction, 3);
-                    fn_00b08ec0(e, 1);
+                    e.call(0x00b0_8ec0, &args![1]);
                     e.call(0x00b2_7080, &args![new_direction]);
-                    fn_00b08ec0(e, 1);
+                    e.call(0x00b0_8ec0, &args![1]);
                     copy_float(e, scratch, new_direction);
                     copy_float(e, scratch + 4, new_direction + 4);
                     copy_float(e, scratch + 8, new_direction + 8);
@@ -1320,7 +1330,7 @@ pub fn c_speed_tree_rt_set_camera(e: &mut Engine, position: u32, direction: u32)
                 }
             });
         } else {
-            c_speed_tree_rt_set_error(e, 0x010a_4d4c);
+            e.call(0x00b0_9270, &args![0x010a_4d4c]);
         }
     });
 }
@@ -1331,7 +1341,7 @@ pub fn c_speed_tree_rt_set_camera(e: &mut Engine, position: u32, direction: u32)
 pub fn fn_00b07060(e: &mut Engine, time: f32) {
     speedtree_try(e, NAME_SET_TIME, |e| {
         e.set_global(WIND_TIME, x87_quiet_bits(time.to_bits()));
-        fn_00b08ec0(e, 0);
+        e.call(0x00b0_8ec0, &args![0]);
     });
 }
 
@@ -1356,7 +1366,7 @@ pub fn c_speed_tree_rt_set_num_leaf_rocking_groups(
             let engine = e.get(this, CSpeedTreeRT::m_pEngine);
             e.mem.set_u32(engine.addr() + 0xD4, count);
         } else {
-            c_speed_tree_rt_set_error(e, 0x010a_4dd8);
+            e.call(0x00b0_9270, &args![0x010a_4dd8]);
         }
     });
 }
@@ -1452,7 +1462,7 @@ pub fn c_speed_tree_rt_set_leaf_wind_method(e: &mut Engine, this: Ptr<CSpeedTree
             let geometry = e.get(this, CSpeedTreeRT::m_pLeafGeometry);
             e.mem.set_u8(geometry.addr() + 1, (method != 2) as u8);
         } else {
-            c_speed_tree_rt_set_error(e, 0x010a_4e40);
+            e.call(0x00b0_9270, &args![0x010a_4e40]);
         }
     });
 }
@@ -1494,7 +1504,7 @@ fn set_geometry_wind_method(
         let geometry = e.get(this, geometry_field);
         e.mem.set_u32(geometry.addr() + 0x14, method);
     } else {
-        c_speed_tree_rt_set_error(e, message);
+        e.call(0x00b0_9270, &args![message]);
     }
 }
 
@@ -1584,28 +1594,27 @@ pub fn c_speed_tree_rt_set_wind_strength(
                 )
                 .f32();
             result = x87_quiet_bits(value.to_bits());
-            if fn_00b076c0(e, this) == 1 {
+            if e.call(0x00b0_76c0, &args![this]).u32() == 1 {
                 let geometry = e.get(this, CSpeedTreeRT::m_pBranchGeometry);
                 if !geometry.is_null() {
                     e.mem.set_u8(geometry.addr() + 0x12, 0);
                 }
             }
-            if fn_00b078e0(e, this) == 1 {
+            if e.call(0x00b0_78e0, &args![this]).u32() == 1 {
                 let geometry = e.get(this, CSpeedTreeRT::m_pFrondGeometry);
                 if !geometry.is_null() {
                     e.mem.set_u8(geometry.addr() + 0x12, 0);
                 }
             }
-            let rocking = {
+            if e.call(0x00b0_74f0, &args![this]).u32() == 1 || {
                 let wind = e.get(this, CSpeedTreeRT::m_pWindEngine);
                 e.mem.u8(wind.addr() + 0x14) != 0
-            };
-            if fn_00b074f0(e, this) == 1 || rocking {
+            } {
                 let leaf_geometry = e.get(this, CSpeedTreeRT::m_pLeafGeometry);
                 e.call(0x00b2_7820, &args![leaf_geometry]);
             }
         } else {
-            c_speed_tree_rt_set_error(e, 0x010a_4f74);
+            e.call(0x00b0_9270, &args![0x010a_4f74]);
         }
     });
     f32::from_bits(result)
@@ -1616,7 +1625,7 @@ pub fn c_speed_tree_rt_set_wind_strength(
 /// 16 bits of the argument (unnamed in the engine map).
 pub fn fn_00b07db0(e: &mut Engine, value: u16) {
     speedtree_try(e, NAME_SET_NUM_WIND_MATRICES, |e| {
-        fn_00b07f20(e, Ptr::new(WIND_MATRIX_SPAN), value);
+        e.call(0x00b0_7f20, &args![WIND_MATRIX_SPAN, value]);
     });
 }
 
@@ -1679,10 +1688,10 @@ pub fn c_speed_tree_rt_set_local_matrices(
                 let wind = e.get(this, CSpeedTreeRT::m_pWindEngine);
                 e.call(0x00b3_7570, &args![wind, first, count]);
             } else {
-                c_speed_tree_rt_set_error(e, 0x010a_5034);
+                e.call(0x00b0_9270, &args![0x010a_5034]);
             }
         } else {
-            c_speed_tree_rt_set_error(e, 0x010a_4ff0);
+            e.call(0x00b0_9270, &args![0x010a_4ff0]);
         }
     });
 }
@@ -1828,7 +1837,9 @@ pub fn c_speed_tree_rt_get_discrete_frond_lod_level(
     this: Ptr<CSpeedTreeRT>,
     level: f32,
 ) -> u16 {
-    discrete_level_through_ftol(e, this, level, |e| u32::from(fn_00b08730(e, this)))
+    discrete_level_through_ftol(e, this, level, |e| {
+        u32::from(e.call(0x00b0_8730, &args![this]).u16())
+    })
 }
 
 /// `FISTP dword` with the rounding control forced to truncate (`FNSTCW`, `OR 0xC00`,
@@ -1904,7 +1915,7 @@ pub fn fn_00b08780(e: &mut Engine, this: Ptr<CSpeedTreeRT>) {
     let geometry = e.get(this, CSpeedTreeRT::m_pBranchGeometry);
     if !geometry.is_null() {
         e.call(0x0044_a0a0, &args![geometry.addr() + 0x160]);
-        fn_00b0dc10(e, Ptr::new(geometry.addr() + 0x178));
+        e.call(0x00b0_dc10, &args![geometry.addr() + 0x178]);
     }
 }
 
@@ -1988,7 +1999,7 @@ pub fn c_speed_tree_rt_get_bounding_box(e: &mut Engine, this: Ptr<CSpeedTreeRT>,
         let sizes = e.get(this, CSpeedTreeRT::m_pTreeSizes);
         e.call(MEMCPY, &args![box_out, sizes, 0x18u32]);
     } else {
-        c_speed_tree_rt_set_error(e, 0x010a_5118);
+        e.call(0x00b0_9270, &args![0x010a_5118]);
     }
 }
 
@@ -2002,7 +2013,7 @@ pub fn fn_00b08cc0(e: &mut Engine, this: Ptr<CSpeedTreeRT>) {
         e.with_stack(0x24, |e, frame| {
             let bounds = frame.addr();
             let centre = frame.addr() + 0x18;
-            c_speed_tree_rt_get_bounding_box(e, this, bounds);
+            e.call(0x00b0_8c80, &args![this, bounds]);
             let half: f64 = e.global(0x0101_1588);
             let mut sums = [0u32; 3];
             for (axis, slot) in sums.iter_mut().enumerate() {
@@ -2037,7 +2048,7 @@ pub fn fn_00b08ec0(e: &mut Engine, mode: i32) {
     speedtree_try(e, NAME_NOTIFY_ALL_TREES_OF_EVENT, |e| {
         e.call(ENTER_CRITICAL_SECTION, &args![UNIQUE_TREES_LOCK]);
         e.with_stack(0x18, |e, frame| {
-            let begin = Ptr::new(frame.addr());
+            let begin = frame;
             let end = frame.addr() + 8;
             let first = e.global::<u32>(UNIQUE_TREES + 0x0C);
             e.call(ITERATOR_CONSTRUCT, &args![begin, first, UNIQUE_TREES]);
@@ -2048,48 +2059,48 @@ pub fn fn_00b08ec0(e: &mut Engine, mode: i32) {
                     break;
                 }
                 if mode == 0 {
-                    let slot = fn_00b0ebb0(e, begin);
+                    let slot = e.call(0x00b0_ebb0, &args![begin]).u32();
                     let tree = Ptr::<CSpeedTreeRT>::new(e.mem.u32(slot));
-                    if fn_00b076c0(e, tree) == 1 {
-                        let slot = fn_00b0ebb0(e, begin);
+                    if e.call(0x00b0_76c0, &args![tree]).u32() == 1 {
+                        let slot = e.call(0x00b0_ebb0, &args![begin]).u32();
                         let tree = e.mem.u32(slot);
                         let geometry = e.mem.u32(tree + 4);
                         e.mem.set_u8(geometry + 0x12, 0);
                     }
-                    let slot = fn_00b0ebb0(e, begin);
+                    let slot = e.call(0x00b0_ebb0, &args![begin]).u32();
                     let tree = Ptr::<CSpeedTreeRT>::new(e.mem.u32(slot));
-                    if fn_00b078e0(e, tree) == 1 {
-                        let slot = fn_00b0ebb0(e, begin);
+                    if e.call(0x00b0_78e0, &args![tree]).u32() == 1 {
+                        let slot = e.call(0x00b0_ebb0, &args![begin]).u32();
                         let tree = e.mem.u32(slot);
                         let geometry = e.mem.u32(tree + 0x60);
                         e.mem.set_u8(geometry + 0x12, 0);
                     }
-                    let slot = fn_00b0ebb0(e, begin);
+                    let slot = e.call(0x00b0_ebb0, &args![begin]).u32();
                     let tree = Ptr::<CSpeedTreeRT>::new(e.mem.u32(slot));
-                    let mut run = fn_00b074f0(e, tree) == 1;
+                    let mut run = e.call(0x00b0_74f0, &args![tree]).u32() == 1;
                     if !run {
-                        let slot = fn_00b0ebb0(e, begin);
+                        let slot = e.call(0x00b0_ebb0, &args![begin]).u32();
                         let tree = e.mem.u32(slot);
                         let wind = e.mem.u32(tree + 0x10);
                         run = e.mem.u8(wind + 0x14) != 0;
                     }
                     if run {
-                        let slot = fn_00b0ebb0(e, begin);
+                        let slot = e.call(0x00b0_ebb0, &args![begin]).u32();
                         let tree = e.mem.u32(slot);
                         let leaf_geometry = e.mem.u32(tree + 8);
                         e.call(0x00b2_7820, &args![leaf_geometry]);
                     }
                 } else if mode == 1 {
-                    let slot = fn_00b0ebb0(e, begin);
+                    let slot = e.call(0x00b0_ebb0, &args![begin]).u32();
                     let tree = e.mem.u32(slot);
                     let leaf_geometry = e.mem.u32(tree + 8);
                     e.call(0x00b2_7820, &args![leaf_geometry]);
-                    let slot = fn_00b0ebb0(e, begin);
+                    let slot = e.call(0x00b0_ebb0, &args![begin]).u32();
                     let tree = e.mem.u32(slot);
                     let billboard = e.mem.u32(tree + 0x14);
                     e.mem.set_u8(billboard + 0x30, 0);
                 }
-                fn_00b0ec20(e, begin);
+                e.call(0x00b0_ec20, &args![begin]);
             }
         });
         e.call(LEAVE_CRITICAL_SECTION, &args![UNIQUE_TREES_LOCK]);
@@ -2155,7 +2166,7 @@ pub(crate) fn throw_parse_error(e: &mut Engine, message: u32) -> ! {
     e.with_stack(0x1C, |e, text| {
         e.call(STRING_FROM_C_STRING, &args![text, message]);
         e.with_stack(0x28, |e, error| {
-            fn_00b09480(e, error, text, 0);
+            e.call(0x00b0_9480, &args![error, text, 0]);
             e.call(CXX_THROW_EXCEPTION, &args![error, PARSE_THROW_INFO]);
         });
     });
@@ -2238,7 +2249,7 @@ pub fn fn_00b09480(e: &mut Engine, this: Ptr, message: Ptr, use_errno: u32) -> P
         let whole = e
             .call(STRING_PLUS_TEXT, &args![third, middle, 0x0106_3e18u32])
             .u32();
-        fn_00b096a0(e, this, Ptr::new(whole));
+        e.call(0x00b0_96a0, &args![this, whole]);
         e.call(STRING_TIDY, &args![third, 1u32, 0u32]);
         e.call(STRING_TIDY, &args![second, 1u32, 0u32]);
         e.call(STRING_TIDY, &args![first, 1u32, 0u32]);
@@ -2403,7 +2414,7 @@ fn parse_embedded_floats(
 pub fn fn_00b09960(e: &mut Engine, this: Ptr<CSpeedTreeRT>, access: Ptr) {
     let block = e.call(ALLOCATE, &args![MEMORY_MANAGER, 0x54u32]).u32();
     let record = if block != 0 {
-        fn_00b05130(e, Ptr::new(block)).addr()
+        e.call(0x00b0_5130, &args![block]).u32()
     } else {
         0
     };
@@ -2422,18 +2433,14 @@ pub fn fn_00b09960(e: &mut Engine, this: Ptr<CSpeedTreeRT>, access: Ptr) {
                     e.call(PARSE_STRING, &args![access, argument]);
                     let words: [u32; 7] =
                         std::array::from_fn(|i| e.mem.u32(argument + 4 * i as u32));
-                    fn_00b09ef0(
-                        e,
-                        Ptr::new(name),
-                        words[0],
-                        words[1],
-                        words[2],
-                        words[3],
-                        words[4],
-                        words[5],
-                        words[6],
+                    e.call(
+                        0x00b0_9ef0,
+                        &args![
+                            name, words[0], words[1], words[2], words[3], words[4], words[5],
+                            words[6]
+                        ],
                     );
-                    let reduced = c_idv_filename_no_path(e, Ptr::new(name), Ptr::new(reduced));
+                    let reduced = e.call(0x00b0_9f90, &args![name, reduced]).u32();
                     let target = e.get(this, CSpeedTreeRT::m_pEmbeddedTexCoords).addr() + 0x18;
                     let npos = e.global::<u32>(STRING_NPOS);
                     e.call(STRING_ASSIGN, &args![target, reduced, 0u32, npos]);
@@ -2442,11 +2449,11 @@ pub fn fn_00b09960(e: &mut Engine, this: Ptr<CSpeedTreeRT>, access: Ptr) {
                 });
             }
             4 => {
-                let flag = fn_00b06180(e, access);
+                let flag = e.call(0x00b0_6180, &args![access]).bool();
                 e.mem.set_u8(this.addr() + 0x6D, flag as u8);
             }
             5 => {
-                let flag = fn_00b06180(e, access);
+                let flag = e.call(0x00b0_6180, &args![access]).bool();
                 e.mem.set_u8(this.addr() + 0x6C, flag as u8);
             }
             _ => throw_parse_error(e, 0x010a_5278),
@@ -2603,26 +2610,26 @@ pub fn c_speed_tree_rt_get_collision_object(
 ) {
     let objects = e.get(this, CSpeedTreeRT::m_pCollisionObjects);
     if objects.is_null() {
-        c_speed_tree_rt_set_error(e, 0x010a_5298);
+        e.call(0x00b0_9270, &args![0x010a_5298]);
         return;
     }
-    let vector = objects.addr();
-    if index >= vector_len(e, vector, 0x1C) {
-        let count = vector_len(e, vector, 0x1C);
+    let shapes = |e: &Engine| e.get(this, CSpeedTreeRT::m_pCollisionObjects).addr();
+    if index >= vector_len(e, shapes(e), 0x1C) {
+        let count = vector_len(e, shapes(e), 0x1C);
         e.with_stack(0x1C, |e, text| {
             e.call(FORMAT_STRING, &args![text, 0x010a_52c8u32, index, count]);
             let characters = string_text(e, text.addr());
-            c_speed_tree_rt_set_error(e, characters);
+            e.call(0x00b0_9270, &args![characters]);
             e.call(STRING_TIDY, &args![text, 1u32, 0u32]);
         });
         return;
     }
-    let shape = vector_at(e, vector, index, 0x1C);
+    let shape = vector_at(e, shapes(e), index, 0x1C);
     let word = e.mem.u32(shape);
     e.mem.set_u32(type_out, word);
-    let shape = vector_at(e, vector, index, 0x1C);
+    let shape = vector_at(e, shapes(e), index, 0x1C);
     e.call(MEMCPY, &args![position_out, shape + 4, 0xCu32]);
-    let shape = vector_at(e, vector, index, 0x1C);
+    let shape = vector_at(e, shapes(e), index, 0x1C);
     e.call(MEMCPY, &args![dimensions_out, shape + 0x10, 0xCu32]);
 }
 
@@ -2642,7 +2649,7 @@ pub fn c_speed_tree_rt_parse_collision_objects(
 ) {
     let block = e.call(ALLOCATE, &args![MEMORY_MANAGER, 0x18u32]).u32();
     let objects = if block != 0 {
-        fn_00b0dfb0(e, Ptr::new(block));
+        e.call(0x00b0_dfb0, &args![block]);
         block
     } else {
         0
@@ -2651,7 +2658,7 @@ pub fn c_speed_tree_rt_parse_collision_objects(
     let mut tag = parse_int(e, access);
     loop {
         // The `SShape` (0x1C bytes) with the three floats read for its position behind it.
-        e.with_stack(0x24, |e, frame| {
+        e.with_stack(0x28, |e, frame| {
             let shape = frame.addr();
             let temporaries = shape + 0x1C;
             let kind = match tag {
@@ -2679,7 +2686,7 @@ pub fn c_speed_tree_rt_parse_collision_objects(
                 fstp(e, shape + 0x10 + 4 * axis, value);
             }
             let objects = e.get(this, CSpeedTreeRT::m_pCollisionObjects);
-            fn_00b0e090(e, objects, frame);
+            e.call(0x00b0_e090, &args![objects, frame]);
         });
         if file_ended(e, access) {
             throw_parse_error(e, 0x010a_5300);
@@ -2785,19 +2792,19 @@ pub fn fn_00b0ab20(
 ) {
     speedtree_try(e, NAME_GET_GEOMETRY, |e| {
         if flags & 1 != 0 {
-            c_speed_tree_rt_get_branch_geometry(e, this, out, branch_lod as i16);
+            e.call(0x00b0_b1d0, &args![this, out, branch_lod]);
         }
         if flags & 2 != 0 {
-            c_speed_tree_rt_get_frond_geometry(e, this, out, frond_lod as i16);
+            e.call(0x00b0_b920, &args![this, out, frond_lod]);
         }
         if flags & 4 != 0 {
-            fn_00b0bc00(e, this, out, leaf_lod as i16);
+            e.call(0x00b0_bc00, &args![this, out, leaf_lod]);
         }
         if flags & 8 != 0 {
             if e.get(this, CSpeedTreeRT::m_b360Billboard) != 0 && flags & 0x10 == 0 {
-                fn_00b0c050(e, this, out, flags);
+                e.call(0x00b0_c050, &args![this, out, flags]);
             } else {
-                fn_00b0c4f0(e, this, out);
+                e.call(0x00b0_c4f0, &args![this, out]);
             }
         }
     });
@@ -2840,7 +2847,7 @@ pub fn fn_00b0dc10(e: &mut Engine, this: Ptr) {
 /// `std::vector<SShape>::push_back` (unnamed in the engine map): with room (the size is
 /// below the capacity, a vector that holds nothing has capacity 0) the element is constructed
 /// at the end by `00b10990` (the position, a count of 1, `value`, the allocator at `+8` and two
-/// byte flags; the second is an uninitialised stack byte in the exe and passed as 0 here) and
+/// byte flags; the first is an uninitialised stack byte in the exe and passed as 0 here) and
 /// the end moves on by 0x1C; otherwise a checked end iterator and `value` go to the insert
 /// `00b0e880`.
 pub fn fn_00b0e090(e: &mut Engine, this: Ptr, value: Ptr) {
@@ -3010,18 +3017,20 @@ fn transition_values(
     let factor = f32::from_bits(pushed_float(e, this.addr() + 0x28));
     let exponent = f32::from_bits(pushed_float(e, this.addr() + 0x20));
     let alpha = f32::from(e.get(this, CSpeedTreeRT::m_ucTargetAlphaValue));
-    c_speed_tree_rt_get_transition_values(
-        e,
-        lod,
-        u32::from(count),
-        radius,
-        factor,
-        exponent,
-        alpha,
-        outputs[0],
-        outputs[1],
-        outputs[2],
-        outputs[3],
+    e.call(
+        0x00b0_c8d0,
+        &args![
+            lod,
+            u32::from(count),
+            radius,
+            factor,
+            exponent,
+            alpha,
+            outputs[0],
+            outputs[1],
+            outputs[2],
+            outputs[3]
+        ],
     );
 }
 
@@ -3038,7 +3047,7 @@ fn get_geometry_record(
     base: u32,
     geometry: Field<CSpeedTreeRT, Ptr>,
     lod: i16,
-    discrete: fn(&mut Engine, Ptr<CSpeedTreeRT>, f32) -> u16,
+    discrete: u32,
 ) {
     let coords = e.get(this, geometry).addr() + 0x88;
     let floats = (e
@@ -3047,35 +3056,38 @@ fn get_geometry_record(
         .wrapping_sub(e.mem.u32(coords + 0x0C)) as i32)
         >> 2;
     e.mem.set_u16(base + 0x10, ((floats as u32) / 3) as u16);
-    type Getter = fn(&mut Engine, Ptr) -> u32;
-    let getters: [(u32, Getter); 9] = [
-        (0x14, fn_00b0b4b0),
-        (0x24, fn_00b0b530),
-        (0x18, fn_00b0b5b0),
-        (0x1C, fn_00b0b630),
-        (0x20, fn_00b0b6b0),
-        (0x28, fn_00b0b730),
-        (0x2C, fn_00b0b7b0),
-        (0x30, fn_00b0b830),
-        (0x34, fn_00b0b8b0),
+    let getters: [(u32, u32); 9] = [
+        (0x14, 0x00b0_b4b0),
+        (0x24, 0x00b0_b530),
+        (0x18, 0x00b0_b5b0),
+        (0x1C, 0x00b0_b630),
+        (0x20, 0x00b0_b6b0),
+        (0x28, 0x00b0_b730),
+        (0x2C, 0x00b0_b7b0),
+        (0x30, 0x00b0_b830),
+        (0x34, 0x00b0_b8b0),
     ];
     for (offset, getter) in getters {
         let geometry_pointer = e.get(this, geometry);
-        let value = getter(e, geometry_pointer);
+        let value = e.call(getter, &args![geometry_pointer]).u32();
         e.mem.set_u32(base + offset, value);
     }
     let level = if lod == -1 {
         let sentinel = f32::from_bits(pushed_float(e, 0x0101_2054));
-        discrete(e, this, sentinel) as i16
+        e.call(discrete, &args![this, sentinel]).u16() as i16
     } else {
         lod
     };
     e.mem.set_i32(base, i32::from(level));
     let geometry_pointer = e.get(this, geometry);
-    let strips = fn_00b0a9a0(e, geometry_pointer, level);
+    let strips = e
+        .call(0x00b0_a9a0, &args![geometry_pointer, level as u16])
+        .u16();
     e.mem.set_u16(base + 4, strips);
     let geometry_pointer = e.get(this, geometry);
-    let lengths = fn_00b0aa20(e, geometry_pointer, level);
+    let lengths = e
+        .call(0x00b0_aa20, &args![geometry_pointer, level as u16])
+        .u32();
     e.mem.set_u32(base + 8, lengths);
     let geometry_pointer = e.get(this, geometry);
     let first = e
@@ -3134,10 +3146,10 @@ pub fn c_speed_tree_rt_get_branch_geometry(
             out,
             CSpeedTreeRT::m_pBranchGeometry,
             lod,
-            c_speed_tree_rt_get_discrete_branch_lod_level,
+            0x00b0_8530,
         );
     } else {
-        c_speed_tree_rt_set_error(e, 0x010a_53c0);
+        e.call(0x00b0_9270, &args![0x010a_53c0]);
     }
 }
 
@@ -3158,24 +3170,22 @@ pub fn c_speed_tree_rt_get_frond_geometry(
             out + 0x3C,
             CSpeedTreeRT::m_pFrondGeometry,
             lod,
-            c_speed_tree_rt_get_discrete_frond_lod_level,
+            0x00b0_85a0,
         );
     } else {
-        c_speed_tree_rt_set_error(e, 0x010a_5408);
+        e.call(0x00b0_9270, &args![0x010a_5408]);
     }
 }
 
-/// `atan2` (`00ec9760`, `cdecl`, y then x) and the unconfirmed math function `00ec9610` (one
-/// `double`; Ghidra's name for the stub is ambiguous), and the double the angles are scaled by
-/// (`010a4d90`).
+/// `atan2` (`00ec9760`, `cdecl`, y then x), `asin` (`00ec9610`, one `double`), and the
+/// double at `010a4d90` that scales the angles.
 const ATAN2: u32 = 0x00ec_9760;
 const ANGLE_MATH_FUNCTION: u32 = 0x00ec_9610;
 const ANGLE_SCALE: u32 = 0x010a_4d90;
 
 /// The two angles of the stored camera direction (`011f8eac`, copied through the x87 stack)
-/// the leaf geometry calls take: `atan2(y, x)` and the unconfirmed function of the z component,
-/// each rounded to a float, times the scale double and rounded to a float; the second is
-/// negated. Returns the bits of both floats.
+/// the leaf geometry calls take: `atan2(y, x)` and `asin(z)`, each rounded to a float, scaled
+/// and rounded again. The second angle is negated. Returns the bits of both floats.
 fn camera_angles(e: &mut Engine) -> (u32, u32) {
     let scale: f64 = e.global(ANGLE_SCALE);
     let direction: [f32; 3] =
@@ -3481,8 +3491,8 @@ pub fn fn_00b0c4f0(e: &mut Engine, this: Ptr<CSpeedTreeRT>, out: u32) {
                 f32::from_bits(pushed_float(e, sizes + 0x18)),
             );
             let billboard = e.get(this, CSpeedTreeRT::m_pSimpleBillboard);
-            let vertices = fn_00b0c780(e, billboard, length, width);
-            e.mem.set_u32(out + 0xF8, vertices.addr());
+            let vertices = e.call(0x00b0_c780, &args![billboard, length, width]).u32();
+            e.mem.set_u32(out + 0xF8, vertices);
             let embedded = e.get(this, CSpeedTreeRT::m_pEmbeddedTexCoords);
             if !embedded.is_null() {
                 let coords = e.mem.u32(embedded.addr() + 0xC);
@@ -3554,7 +3564,7 @@ pub fn fn_00b0c780(e: &mut Engine, this: Ptr, first: f32, second: f32) -> Ptr {
 /// levels (`+0x100`, `+0x114`) and valid bytes (`+0x104`); with bit 5 of `flags` only the
 /// nearer image is kept.
 pub fn fn_00b0c050(e: &mut Engine, this: Ptr<CSpeedTreeRT>, out: u32, flags: u32) {
-    fn_00b0c4f0(e, this, out);
+    e.call(0x00b0_c4f0, &args![this, out]);
     if e.mem.u8(out + 0xF0) == 0 {
         return;
     }
@@ -3577,7 +3587,7 @@ pub fn fn_00b0c050(e: &mut Engine, this: Ptr<CSpeedTreeRT>, out: u32, flags: u32
             e.mem
                 .set_u32(vector.addr() + 4 * axis as u32, x87_quiet_bits(bits));
         }
-        fn_00b0c470(e, vector)
+        e.call(0x00b0_c470, &args![vector]).f32()
     });
     let zero: f64 = e.global(0x0101_2060);
     if f64::from(azimuth) < zero {
@@ -3875,20 +3885,20 @@ pub fn c_speed_tree_rt_compute_self_shadow_tex_coords(e: &mut Engine, this: Ptr<
         let half: f64 = e.global(0x0101_1588);
         let radius = x87_store32(x87_mul(f64::from(distance), half));
         let factor = f32::from_bits(pushed_float(e, 0x0101_6248));
-        let total = fn_00b0cf90(e, Ptr::new(minimum), Ptr::new(sum), Ptr::new(maximum));
-        fn_00b0cff0(e, total, Ptr::new(centre), factor);
-        let target = {
-            let embedded = e.get(this, CSpeedTreeRT::m_pEmbeddedTexCoords);
-            if !embedded.is_null() {
-                embedded.addr() + 0x34
-            } else {
-                0
-            }
-        };
+        let total = e.call(0x00b0_cf90, &args![minimum, sum, maximum]).u32();
+        e.call(0x00b0_cff0, &args![total, centre, factor]);
+        let has_embedded = !e.get(this, CSpeedTreeRT::m_pEmbeddedTexCoords).is_null();
         for geometry in [
             CSpeedTreeRT::m_pBranchGeometry,
             CSpeedTreeRT::m_pFrondGeometry,
         ] {
+            let target = if has_embedded {
+                e.get(this, CSpeedTreeRT::m_pEmbeddedTexCoords)
+                    .addr()
+                    .wrapping_add(0x34)
+            } else {
+                0
+            };
             let shadow = e.get(this, CSpeedTreeRT::m_pProjectedShadow);
             let geometry = e.get(this, geometry);
             let centre_words: [u32; 3] = std::array::from_fn(|i| e.mem.u32(centre + 4 * i as u32));
@@ -3949,7 +3959,8 @@ pub fn fn_00b0d040(e: &mut Engine, this: Ptr<CSpeedTreeRT>, out: u32) {
             e.mem.set_u32(out + 0x10, block);
             let mut index = 0u32;
             while index < e.mem.u32(out + 0xC) {
-                let text = fn_00b0d490(e, Ptr::new(frond_engine), index);
+                let frond_engine = e.get(this, CSpeedTreeRT::m_pFrondEngine);
+                let text = e.call(0x00b0_d490, &args![frond_engine, index]).u32();
                 let names = e.mem.u32(out + 0x10);
                 e.mem.set_u32(names.wrapping_add(index << 2), text);
                 index += 1;
@@ -3992,7 +4003,7 @@ pub fn c_speed_tree_rt_parse_user_data(e: &mut Engine, this: Ptr<CSpeedTreeRT>, 
             e.with_stack(0x1C, |e, text| {
                 e.call(PARSE_STRING, &args![access, text]);
                 let characters = string_text(e, text.addr());
-                let copy = fn_00b0d7c0(e, characters);
+                let copy = e.call(0x00b0_d7c0, &args![characters]).u32();
                 e.set(this, CSpeedTreeRT::m_pUserData, Ptr::new(copy));
                 e.call(STRING_TIDY, &args![text, 1u32, 0u32]);
             });
@@ -4068,7 +4079,7 @@ pub fn fn_00b0d810(e: &mut Engine, this: Ptr<CSpeedTreeRT>, access: Ptr) {
                     e.call(PARSE_STRING, &args![access, argument]);
                     e.call(STRING_COPY, &args![copy, argument]);
                     e.call(STRING_TIDY, &args![argument, 1u32, 0u32]);
-                    let reduced = c_idv_filename_no_path(e, Ptr::new(copy), Ptr::new(reduced));
+                    let reduced = e.call(0x00b0_9f90, &args![copy, reduced]).u32();
                     let target = e.get(this, CSpeedTreeRT::m_pEmbeddedTexCoords).addr() + 0x18;
                     let npos = e.global::<u32>(STRING_NPOS);
                     e.call(STRING_ASSIGN, &args![target, reduced, 0u32, npos]);
@@ -4077,11 +4088,11 @@ pub fn fn_00b0d810(e: &mut Engine, this: Ptr<CSpeedTreeRT>, access: Ptr) {
                 });
             }
             1 => {
-                let flag = fn_00b06180(e, access);
+                let flag = e.call(0x00b0_6180, &args![access]).bool();
                 e.mem.set_u8(this.addr() + 0x6D, flag as u8);
             }
             2 => {
-                let flag = fn_00b06180(e, access);
+                let flag = e.call(0x00b0_6180, &args![access]).bool();
                 e.mem.set_u8(this.addr() + 0x6C, flag as u8);
             }
             3 => {
@@ -4646,6 +4657,35 @@ mod tests {
         let farthest = c_vec3_distance(&mut e, Ptr::new(corner), Ptr::new(corner + 0xC));
         assert_eq!(e.mem.f32(sizes + 0x18), farthest + farthest);
         assert_eq!(calls_to(&calls, TRIVIAL_DESTRUCTOR).len(), 2);
+    }
+
+    #[test]
+    fn compute_marks_the_tree_before_destroying_extents() {
+        let (mut e, calls) = recording(&[]);
+        compute_doubles(&mut e, &calls);
+        let tree = linked_tree(&mut e);
+        global_f64(&mut e, 0x0101_1588, 0.5);
+        e.set(tree, CSpeedTreeRT::m_bHorizontalBillboard, 1);
+        let log = calls.clone();
+        e.register_double(TRIVIAL_DESTRUCTOR, move |e, _| {
+            log.borrow_mut().push((
+                TRIVIAL_DESTRUCTOR,
+                vec![
+                    u32::from(e.get(tree, CSpeedTreeRT::m_bTreeComputed)),
+                    e.mem.u32(tree.addr() + 0x70),
+                ],
+            ));
+            Ret::default()
+        });
+
+        assert_eq!(
+            e.call(0x00b0_44a0, &args![tree, 0u32, 99u32, false]).u8(),
+            1
+        );
+        assert_eq!(
+            calls_to(&calls, TRIVIAL_DESTRUCTOR),
+            vec![vec![1, 4.0f32.to_bits()]; 2]
+        );
     }
 
     #[test]
@@ -6284,6 +6324,28 @@ mod tests {
         e.mem.set_u32(wind + 0x10, 1);
         e.call(0x00b0_7b00, &args![tree, 0.0f32, 0.5f32, 0.5f32]);
         assert_eq!(calls_to(&calls, 0x00b2_7820).len(), 2);
+    }
+
+    #[test]
+    fn cpu_leaf_wind_does_not_read_the_rocking_flag() {
+        let (mut e, calls) = recording(&[0x00b2_7820]);
+        let tree = linked_tree(&mut e);
+        global_f64(&mut e, 0x0101_2060, 0.0);
+        global_f64(&mut e, 0x0101_a6b0, -1.0);
+        stub_float(&mut e, &calls, 0x00b3_7470, 0.5);
+
+        // The three method words are readable. The rocking byte is past the mapped page.
+        e.map(0x030f_0000, 0x1000);
+        let wind = 0x030f_0fec;
+        e.mem.set_u32(wind + 0x10, 1);
+        e.set(tree, CSpeedTreeRT::m_pWindEngine, Ptr::new(wind));
+
+        assert_eq!(
+            e.call(0x00b0_7b00, &args![tree, 1.0f32, 0.0f32, 0.0f32])
+                .f32(),
+            0.5
+        );
+        assert_eq!(calls_to(&calls, 0x00b2_7820).len(), 1);
     }
 
     #[test]
@@ -8567,5 +8629,134 @@ mod tests {
         let before = calls_to(&calls, INVALID_PARAMETER).len();
         e.call(0x00b0_ebb0, &args![iterator]);
         assert_eq!(calls_to(&calls, INVALID_PARAMETER).len(), before + 2);
+    }
+
+    #[test]
+    fn translation_iterator_reloads_its_proxy_after_the_handler() {
+        for address in [0x00b0_eb30, 0x00b0_ebb0, 0x00b0_ec20] {
+            let mut e = Engine::new();
+            // A stale null proxy reaches the second range check and calls the handler twice.
+            e.map(0, 0x1000);
+            let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+            let handler_calls = calls.clone();
+            let vector = e.mem.alloc(0x18);
+            let start = make_vector(&mut e, vector, 0x38);
+            let proxy = e.mem.u32(vector);
+            let iterator = e.mem.alloc(8);
+            e.mem.set_u32(iterator + 4, start);
+            e.register_double(INVALID_PARAMETER, move |e, _| {
+                handler_calls.set(handler_calls.get() + 1);
+                e.mem.set_u32(iterator, proxy);
+                Ret::default()
+            });
+            e.call(address, &args![iterator]);
+            assert_eq!(calls.get(), 1, "{address:08x}");
+            assert_eq!(e.mem.u32(iterator), proxy);
+        }
+    }
+
+    #[test]
+    fn translation_textures_reload_the_frond_engine_after_allocation() {
+        let mut e = Engine::new();
+        let tree = linked_tree(&mut e);
+        let engine = part(&e, tree, CSpeedTreeRT::m_pEngine);
+        make_vector(&mut e, engine + 0xA4, 0);
+        let original_engine = part(&e, tree, CSpeedTreeRT::m_pFrondEngine);
+        let original_fronds = make_vector(&mut e, original_engine + 0x50, 2 * 0x2C);
+        small_string(&mut e, original_fronds, "old-a.dds");
+        small_string(&mut e, original_fronds + 0x2C, "old-b.dds");
+        let replacement_engine = e.mem.alloc(0x80);
+        let replacement_fronds = make_vector(&mut e, replacement_engine + 0x50, 2 * 0x2C);
+        small_string(&mut e, replacement_fronds, "new-a.dds");
+        small_string(&mut e, replacement_fronds + 0x2C, "new-b.dds");
+        e.register_double(ALLOCATE, move |e, a| {
+            assert_eq!(a, &[MEMORY_MANAGER, 8]);
+            e.set(
+                tree,
+                CSpeedTreeRT::m_pFrondEngine,
+                Ptr::new(replacement_engine),
+            );
+            Ret {
+                eax: e.mem.alloc(a[1]),
+                ..Ret::default()
+            }
+        });
+
+        let out = e.mem.alloc(0x20);
+        e.call(0x00b0_d040, &args![tree, out]);
+        assert_eq!(e.mem.u32(out + 0xC), 2);
+        let names = e.mem.u32(out + 0x10);
+        assert_eq!(
+            [
+                e.mem.cstr(e.mem.u32(names)),
+                e.mem.cstr(e.mem.u32(names + 4))
+            ],
+            [b"new-a.dds".to_vec(), b"new-b.dds".to_vec()]
+        );
+    }
+
+    #[test]
+    fn translation_shadow_reloads_the_embedded_coordinates_for_fronds() {
+        let mut e = Engine::new();
+        e.register_double(0x00b0_4d40, |_, _| Ret {
+            st0: 5.0,
+            ..Ret::default()
+        });
+        let (tree, _) = shadow_tree(&mut e);
+        let first = e.mem.alloc(0x54);
+        let second = e.mem.alloc(0x54);
+        e.set(tree, CSpeedTreeRT::m_pEmbeddedTexCoords, Ptr::new(first));
+        let branch = part(&e, tree, CSpeedTreeRT::m_pBranchGeometry);
+        let calls: Calls = Rc::default();
+        let log = calls.clone();
+        e.register_double(0x00b3_ea10, move |e, a| {
+            log.borrow_mut().push((a[1], vec![a[6]]));
+            if a[1] == branch {
+                e.set(tree, CSpeedTreeRT::m_pEmbeddedTexCoords, Ptr::new(second));
+            }
+            Ret::default()
+        });
+        e.call(0x00b0_cdd0, &args![tree]);
+        let targets: Vec<_> = calls.borrow().iter().map(|(_, words)| words[0]).collect();
+        assert_eq!(targets, [first + 0x34, second + 0x34]);
+    }
+
+    #[test]
+    fn translation_collision_copies_from_the_updated_shape_vector() {
+        let (mut e, _) = recording(&[]);
+        e.register(MEMCPY, memcpy_double);
+        let tree = linked_tree(&mut e);
+        let old_vector = e.mem.alloc(0x18);
+        let new_vector = e.mem.alloc(0x18);
+        let old_shape = make_vector(&mut e, old_vector, 0x1C);
+        let new_shape = make_vector(&mut e, new_vector, 0x1C);
+        e.mem.set_u32(old_shape, new_vector);
+        e.mem.set_f32(old_shape + 4, 1.0);
+        e.mem.set_f32(new_shape + 4, 2.0);
+        e.mem.set_f32(new_shape + 0x10, 3.0);
+        e.set(
+            tree,
+            CSpeedTreeRT::m_pCollisionObjects,
+            Ptr::new(old_vector),
+        );
+        let out = e.mem.alloc(0x18);
+        e.call(
+            0x00b0_a2a0,
+            &args![tree, 0u32, tree.addr() + 0x58, out, out + 0xC],
+        );
+        assert_eq!([e.mem.f32(out), e.mem.f32(out + 0xC)], [2.0, 3.0]);
+    }
+
+    #[test]
+    fn translation_collision_position_fits_its_stack_frame() {
+        let (mut e, calls) = recording(&[]);
+        collision_doubles(&mut e, &calls);
+        file_doubles(&mut e, vec![12002, 12001], vec![1.0, 2.0, 3.0, 4.0]);
+        let tree = linked_tree(&mut e);
+        let file = e.mem.alloc(0x1C);
+        make_vector(&mut e, file + 4, 64);
+        e.mem.enable_block_check(true, true);
+        e.call(0x00b0_a490, &args![tree, file]);
+        assert_eq!(calls_to(&calls, 0x00b0_e880).len(), 1);
     }
 }

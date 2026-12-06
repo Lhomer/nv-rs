@@ -34,7 +34,9 @@
 //!    family goes by address, as it does in play with that family off, but the function it names then
 //!    hasn't run at all, so [`Report::assert_same`] fails on it unless the test says so with
 //!    [`Diff::goes_by_address`]. [`Report::direct_calls`] says how many went direct. This run needs
-//!    debug assertions: under `--release` it is skipped and [`Report::direct_runs`] says 0.
+//!    debug assertions: under `--release` it is skipped and [`Report::direct_runs`] says 0. Where
+//!    run 2 never asked whether a typed call goes direct, run 3 would be run 2 again and is not made
+//!    ([`Report::direct_skipped`]).
 //!
 //! Compared, bit for bit:
 //!
@@ -47,7 +49,8 @@
 //!   as which local it is and that local's own bytes;
 //! - memory after the call, every mapped page, and which pages are mapped;
 //! - whether and how the run stopped: a run where both stop alike fails unless the test says that
-//!   input stops ([`Diff::expect_stops`]), since it compared nothing past the stop;
+//!   input stops ([`Diff::expect_stops`]), since it compared nothing past the stop; a panic in the
+//!   harness's own code at a call is no stop, and fails the test;
 //! - the heap's top and free bytes, the control word and the clock after the call.
 //!
 //! With [`Diff::float_ulps`], the words that read as floats compare within a number of ulps
@@ -87,7 +90,7 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::fmt;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 
 /// The words tried for an integer or pointer-sized argument, the plainest first.
 pub const WORD_VALUES: &[u32] = &[
@@ -591,7 +594,7 @@ impl Diff {
     /// there. On any other input a run where both sides stop is a failure, because it compared nothing
     /// after the stop: a bad pointer in the setup would otherwise pass. An input stated here that
     /// doesn't stop fails too. A stop at an untranslated address fails either way: that is a double the
-    /// setup lacks.
+    /// setup lacks. So does a spent call budget ([`Diff::max_calls`]): no stop of the guest's.
     pub fn expect_stops(mut self, on: impl Fn(&Case) -> bool + 'static) -> Diff {
         self.stop_cases = Some(Box::new(on));
         self
@@ -615,7 +618,9 @@ impl Diff {
     /// NaN payloads may differ, where the float rule accepts it (x87 and SSE differ there and the
     /// game can't see it): in the return value, and in memory, call words and the bytes behind a
     /// call's stack words that hold a NaN. This reads aligned words as floats, so an integer that
-    /// looks like a NaN is also let through; an infinity or a number against a NaN still differs.
+    /// looks like a NaN (such as 0x7fffffff, which also hides the word below as an `f64`'s high word)
+    /// is let through too; a word from 0xffff0000 up once quieted, a small negative integer, is not
+    /// ([`canonical_nans`]). An infinity or a number against a NaN still differs.
     pub fn allow_nan_payloads(mut self) -> Diff {
         self.nan_payloads = true;
         self
@@ -717,7 +722,8 @@ impl Diff {
         match (&translation.stop, &typed.stop) {
             (Some(a), Some(b)) if a == b => {
                 report.stopped += 1;
-                if !expected || a.starts_with("open function") {
+                if !expected || a.starts_with("open function") || a.starts_with("call budget spent")
+                {
                     report.note(
                         case,
                         word,
@@ -761,6 +767,10 @@ impl Diff {
         // assertions make the macro note its calls, so the logs can match.
         if cfg!(debug_assertions) {
             report.direct_runs += 1;
+            if !typed.engine.typed.asked_direct.get() {
+                report.direct_skipped += 1;
+                return;
+            }
             let direct = self.side(case, word, Branch::Direct);
             same_registered(&translation, &direct);
             report.direct_calls += direct.calls.iter().filter(|c| c.direct).count();
@@ -923,6 +933,7 @@ impl Diff {
                 next_local: 0,
                 tolerant: self.tolerance().is_some(),
                 first: None,
+                harness_panicked: false,
             })
         });
         x87::set_control_word(word);
@@ -930,13 +941,14 @@ impl Diff {
         let control_word = x87::control_word();
         x87::set_control_word(x87::DEFAULT_CONTROL_WORD);
         e.set_call_hook(None);
-        let (calls, first) = RECORDING
+        let (calls, first, harness_panicked) = RECORDING
             .with(|r| r.borrow_mut().take())
-            .map(|r| (r.calls, r.first.unwrap_or_default()))
+            .map(|r| (r.calls, r.first.unwrap_or_default(), r.harness_panicked))
             .unwrap_or_default();
         let stack = e.guest_stack_region();
         let (ret, stop) = match result {
             Ok(ret) => (ret, None),
+            Err(payload) if harness_panicked => resume_unwind(payload),
             Err(payload) => (
                 Ret::default(),
                 Some(stop_text(&e, stack, self.stack_bytes, payload.as_ref())),
@@ -1097,6 +1109,35 @@ struct Recording {
     /// Under a float tolerance: memory as it compares at the first call (the function under test),
     /// by page, for the later calls' `f32` words to be told against.
     first: Option<Vec<(u32, Vec<u8>)>>,
+    /// Whether the harness's own code panicked at a call ([`seen_call`]): the run raises that
+    /// again instead of taking it for the guest's stop.
+    harness_panicked: bool,
+}
+
+/// The page hashes [`memory_hash_cached`] took on this thread, by page address, lowest first (the
+/// order of [`Mem::mapped_pages`](crate::mem::Mem), so one pass walks both). Each page keeps its
+/// last [`PAGE_CONTENTS`] contents: both sides of a case, and the next cases, which build the same
+/// world, find most of their pages hashed.
+#[derive(Default)]
+struct PageHashes {
+    pages: Vec<(u32, Vec<SeenPage>)>,
+}
+
+/// A page's bytes and the stack range and switches they were hashed under (with the page's
+/// address, everything [`comparable_page`] reads), and the hash they gave.
+struct SeenPage {
+    key: (Option<(u32, u32)>, bool, bool),
+    bytes: Vec<u8>,
+    hash: u64,
+}
+
+/// The contents [`PageHashes`] keeps of a page, and the most pages it holds before it starts
+/// afresh.
+const PAGE_CONTENTS: usize = 4;
+const CACHED_PAGES: usize = 1 << 12;
+
+thread_local! {
+    static PAGE_HASHES: RefCell<PageHashes> = RefCell::new(PageHashes::default());
 }
 
 /// What stands for an `f32` word in a call's words, behind a stack word and in the memory hash under
@@ -1301,8 +1342,13 @@ fn record_call(e: &mut Engine, addr: u32, returning: bool) {
                 let limit = recording.max_calls;
                 panic!("call budget spent: more than {limit} calls in one run (at {addr:08x})");
             }
-            let seen = seen_call(e, addr, words, recording);
-            recording.calls.push(seen);
+            match catch_unwind(AssertUnwindSafe(|| seen_call(e, addr, words, recording))) {
+                Ok(seen) => recording.calls.push(seen),
+                Err(payload) => {
+                    recording.harness_panicked = true;
+                    resume_unwind(payload);
+                }
+            }
         }
     });
 }
@@ -1311,7 +1357,7 @@ fn seen_call(e: &Engine, addr: u32, words: &[u32], recording: &mut Recording) ->
     let stack = e.guest_stack_region();
     let mut plain = words.to_vec();
     if recording.nan_payloads {
-        canonical_nans(&mut plain, false);
+        canonical_nans(&mut plain);
     }
     let live = |word: u32| {
         e.stack_frames
@@ -1369,7 +1415,9 @@ fn seen_call(e: &Engine, addr: u32, words: &[u32], recording: &mut Recording) ->
         memory_floats(e, stack, loose, &mut recording.first)
     } else {
         (
-            memory_hash(e, stack, recording.nan_payloads, loose),
+            PAGE_HASHES.with(|c| {
+                memory_hash_cached(e, stack, recording.nan_payloads, loose, &mut c.borrow_mut())
+            }),
             Vec::new(),
         )
     };
@@ -1438,21 +1486,20 @@ fn bytes_hash(
         take_floats(e, &mut bytes)
     } else {
         if nans {
-            canonical_nan_bytes(&mut bytes, true);
+            canonical_nan_bytes(&mut bytes);
         }
         Vec::new()
     };
     (hash_bytes(0, &bytes), floats)
 }
 
-/// [`canonical_nans`] over the aligned words of `bytes` (a tail short of a word stays as it is),
-/// with `integers_kept` for the bytes behind a stack word.
-fn canonical_nan_bytes(bytes: &mut [u8], integers_kept: bool) {
+/// [`canonical_nans`] over the aligned words of `bytes` (a tail short of a word stays as it is).
+fn canonical_nan_bytes(bytes: &mut [u8]) {
     let mut words: Vec<u32> = bytes
         .chunks_exact(4)
         .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
         .collect();
-    canonical_nans(&mut words, integers_kept);
+    canonical_nans(&mut words);
     for (chunk, word) in bytes.chunks_exact_mut(4).zip(words) {
         chunk.copy_from_slice(&word.to_le_bytes());
     }
@@ -1592,15 +1639,85 @@ pub fn memory_differences_beside_stack(a: &Engine, b: &Engine, limit: usize) -> 
     out
 }
 
+/// A page's hash: its number, then its bytes as they compare. The number is a step of its own, so a
+/// page that starts with its own address cannot cancel it, as it could when the number only seeded
+/// the hash before the first word was mixed in.
+fn hash_page(page: u32, bytes: &[u8]) -> u64 {
+    hash_bytes(
+        hash_bytes(0x9e37_79b9_7f4a_7c15, &u64::from(page).to_le_bytes()),
+        bytes,
+    )
+}
+
 fn memory_hash(e: &Engine, stack: Option<(u32, u32)>, nan_payloads: bool, loose: bool) -> u64 {
-    let mut hash = 0;
     let on_stack = |a: u32| stack.is_some_and(|(lo, hi)| (lo..hi).contains(&a));
+    let mut hash = 0u64;
     for page in e.mem.mapped_pages() {
         if on_stack(page) && on_stack(page + 0xfff) {
             continue;
         }
         let bytes = comparable_page(page, &e.mem.page_bytes(page), stack, nan_payloads, loose);
-        hash = hash_bytes(hash ^ u64::from(page), &bytes);
+        hash = fold_page(hash, hash_page(page, &bytes));
+    }
+    hash
+}
+
+/// One page's hash folded into the hash of the pages below it. The fold is ordered, not an XOR, so
+/// two pages that hash alike do not cancel.
+fn fold_page(hash: u64, page_hash: u64) -> u64 {
+    (hash ^ page_hash)
+        .wrapping_mul(0x0100_0000_01b3)
+        .rotate_left(23)
+}
+
+/// [`memory_hash`], each page's hash taken from `cache` when the page's bytes are those it holds
+/// (a byte compare, much cheaper than the hash in a test build), and kept there otherwise. The
+/// same value as without the cache: each page hashes alone and the pages' hashes are folded in
+/// address order.
+fn memory_hash_cached(
+    e: &Engine,
+    stack: Option<(u32, u32)>,
+    nan_payloads: bool,
+    loose: bool,
+    cache: &mut PageHashes,
+) -> u64 {
+    if cache.pages.len() > CACHED_PAGES {
+        cache.pages.clear();
+    }
+    let key = (stack, nan_payloads, loose);
+    let mut hash = 0u64;
+    let on_stack = |a: u32| stack.is_some_and(|(lo, hi)| (lo..hi).contains(&a));
+    let mut at = 0;
+    for page in e.mem.mapped_pages() {
+        if on_stack(page) && on_stack(page + 0xfff) {
+            continue;
+        }
+        while at < cache.pages.len() && cache.pages[at].0 < page {
+            at += 1;
+        }
+        if at == cache.pages.len() || cache.pages[at].0 != page {
+            cache.pages.insert(at, (page, Vec::new()));
+        }
+        let seen = &mut cache.pages[at].1;
+        let raw = e.mem.page_bytes(page);
+        let page_hash = match seen.iter().find(|s| s.key == key && s.bytes == raw) {
+            Some(s) => s.hash,
+            None => {
+                let bytes = comparable_page(page, &raw, stack, nan_payloads, loose);
+                let h = hash_page(page, &bytes);
+                seen.truncate(PAGE_CONTENTS - 1);
+                seen.insert(
+                    0,
+                    SeenPage {
+                        key,
+                        bytes: raw,
+                        hash: h,
+                    },
+                );
+                h
+            }
+        };
+        hash = fold_page(hash, page_hash);
     }
     hash
 }
@@ -1616,16 +1733,18 @@ fn comparable_page(
 ) -> Vec<u8> {
     let mut out = bytes.to_vec();
     if let Some((stack_lo, stack_hi)) = stack {
-        let (lo, hi) = (stack_lo.max(page), stack_hi.min(page + 0x1000));
+        // Offsets in the page: the last page's end, 2^32, is no u32.
+        let lo = stack_lo.saturating_sub(page);
+        let hi = stack_hi.saturating_sub(page).min(0x1000);
         if lo < hi {
-            out[(lo - page) as usize..(hi - page) as usize].fill(0);
+            out[lo as usize..hi as usize].fill(0);
         }
         if loose {
             blur_stack_addresses(&mut out, (stack_lo, stack_hi));
         }
     }
     if nan_payloads {
-        canonical_nan_bytes(&mut out, false);
+        canonical_nan_bytes(&mut out);
     }
     out
 }
@@ -1635,12 +1754,15 @@ fn comparable_page(
 /// is left alone, so it still differs from a NaN. Each word is read with the float's quiet bit set,
 /// so a signalling NaN on one side and its quieted copy on the other (the x87 quiets what it moves,
 /// native code copies it as it is) decide alike: 0x7fb00000 and 0x7ff00000 both clear the word below.
-/// With `integers_kept`, a word from 0xffff0000 up (a small negative integer: no x87 NaN has that
-/// payload) stays as it is and leaves the word below alone, as [`reads_as_float`] has it.
-fn canonical_nans(words: &mut [u32], integers_kept: bool) {
+/// A word from 0xffff0000 up once quieted (a small negative integer, or a negative signalling NaN
+/// the x87 quiets into one) stays, quieted, and leaves the word below alone: the line
+/// [`reads_as_float`] draws at 0xffff0000.
+fn canonical_nans(words: &mut [u32]) {
     for i in 0..words.len() {
         let word = words[i];
-        if integers_kept && word >= 0xffff_0000 {
+        let quieted_as_f32_or_f64 = word | 0x0048_0000;
+        if quieted_as_f32_or_f64 >= 0xffff_0000 {
+            words[i] = quieted_as_f32_or_f64;
             continue;
         }
         let magnitude = word & 0x7fff_ffff;
@@ -2055,8 +2177,13 @@ pub struct Report {
     pub runs: usize,
     /// Of those, the runs where both sides stopped alike.
     pub stopped: usize,
-    /// Of those, the runs whose direct branch ran too (none without debug assertions).
+    /// Of those, the runs the direct branch covers (none without debug assertions), the skipped
+    /// ones included.
     pub direct_runs: usize,
+    /// Of those, the runs whose by-address side never asked whether a typed call goes direct: the
+    /// direct run would have been the same run, so it was not made again. That holds while the
+    /// typed version keeps no state outside the engine from one run to the next.
+    pub direct_skipped: usize,
     /// The `typed_call!`s that went direct on those runs. 0 for a function with one means no family
     /// named holds its address, and the direct branch has run nowhere.
     pub direct_calls: usize,
@@ -2572,6 +2699,46 @@ mod tests {
         assert_eq!(report.found, 2, "{report}");
     }
 
+    #[test]
+    fn matching_writes_to_self_pointing_pages_are_visible_at_a_call() {
+        const PAGES: [u32; 2] = [0x0300_0000, 0x0300_1000];
+        fn call_only(e: &mut Engine) {
+            e.call(CALLEE, &[]);
+        }
+        fn temporary_writes(e: &mut Engine) {
+            for page in PAGES {
+                e.mem.set_u32(page + 8, 1);
+            }
+            call_only(e);
+            for page in PAGES {
+                e.mem.set_u32(page + 8, 0);
+            }
+        }
+        let report = Diff::new(crate::entry!(0x0040_2000, temporary_writes()))
+            .translation(crate::entry!(0x0040_2000, call_only()).1)
+            .control_words(&[OTHER_THREADS])
+            .setup(|e, _| {
+                for page in PAGES {
+                    e.map(page, 0x1000);
+                    e.mem.set_u32(page, page);
+                }
+                e.register(CALLEE, |_, _| Ret::default());
+                vec![]
+            })
+            .run();
+        assert!(
+            report.first.iter().any(|d| matches!(
+                d.what,
+                Found::BeforeCall {
+                    addr: CALLEE,
+                    memory: true,
+                    ..
+                }
+            )),
+            "{report}"
+        );
+    }
+
     /// Outgoing calls: the wrong word, the wrong order, one missing, one extra.
     #[test]
     fn wrong_outgoing_calls_are_caught() {
@@ -2949,6 +3116,54 @@ mod tests {
             } else {
                 0
             }
+        );
+        assert_eq!(report.direct_skipped, 0);
+    }
+
+    fn gated_translated(e: &mut Engine, x: u32) -> u32 {
+        if x == 0 {
+            return 1;
+        }
+        e.call(MEMBER, &[x]).u32() + 1
+    }
+
+    /// The direct run is skipped only on the inputs whose by-address run reached no `typed_call!`:
+    /// a wrong function behind the call is still caught on the others.
+    #[test]
+    fn the_direct_run_is_skipped_only_where_no_typed_call_was_asked() {
+        fn gated(e: &mut Engine, x: u32) -> u32 {
+            if x == 0 {
+                return 1;
+            }
+            let got: u32 = crate::typed_call!(FAMILY_ID, 0x0040_2200, member(e, x));
+            got + 1
+        }
+        fn gated_wrong(e: &mut Engine, x: u32) -> u32 {
+            if x == 0 {
+                return 1;
+            }
+            let got: u32 = crate::typed_call!(FAMILY_ID, 0x0040_2200, not_the_member(e, x));
+            got + 1
+        }
+        let diff = |typed: (u32, AbiFn)| {
+            diff_of_caller(typed)
+                .translation(crate::entry!(0x0040_2000, gated_translated(u32) -> u32).1)
+                .inputs(&[Input::Of(&[0, 5])])
+                .family(&FAMILY)
+        };
+        let report = diff(crate::entry!(0x0040_2000, gated(u32) -> u32)).run();
+        report.assert_same();
+        if !cfg!(debug_assertions) {
+            return;
+        }
+        assert_eq!((report.direct_runs, report.direct_skipped), (2, 1));
+        assert_eq!(report.direct_calls, 1);
+        let report = diff(crate::entry!(0x0040_2000, gated_wrong(u32) -> u32)).run();
+        assert!(!report.is_same(), "{report}");
+        assert_eq!(report.direct_skipped, 1);
+        assert!(
+            report.first.iter().all(|d| d.branch == Branch::Direct),
+            "{report}"
         );
     }
 
@@ -3442,6 +3657,75 @@ mod tests {
         assert!(!report.is_same(), "{report}");
     }
 
+    /// The memory hash with its page cache is the hash without it under every stack range and
+    /// switch, and one changed byte, a page's last, changes it.
+    #[test]
+    fn the_page_cache_hashes_as_a_fresh_hash() {
+        let mut e = Engine::new();
+        e.map(0x0200_0000, 0x3000);
+        let stack = Some((0x0200_2800, 0x0200_3000));
+        // Words that each key below compares in its own way: a word on the stack, a NaN with a
+        // payload, and a stack address.
+        e.mem.set_u32(0x0200_2900, 5);
+        e.mem.set_u32(0x0200_1010, 0x7fc0_0001);
+        e.mem.set_u32(0x0200_1014, 0x0200_2810);
+        let keys = [
+            (None, false, false),
+            (stack, false, false),
+            (stack, true, false),
+            (stack, false, true),
+        ];
+        let mut cache = PageHashes::default();
+        let mut hashes = |e: &Engine| {
+            keys.map(|(stack, nans, loose)| {
+                let cached = memory_hash_cached(e, stack, nans, loose, &mut cache);
+                assert_eq!(
+                    cached,
+                    memory_hash(e, stack, nans, loose),
+                    "{stack:x?} {nans} {loose}"
+                );
+                cached
+            })
+        };
+        let differ = |a: [u64; 4], b: [u64; 4]| a.iter().zip(&b).all(|(a, b)| a != b);
+        let before = hashes(&e);
+        for (i, hash) in before.iter().enumerate() {
+            assert!(
+                !before[..i].contains(hash),
+                "keys {i} and earlier hash alike"
+            );
+        }
+        e.mem.set_u8(0x0200_1fff, 1);
+        assert!(differ(hashes(&e), before));
+        e.mem.set_u8(0x0200_1fff, 0);
+        assert_eq!(hashes(&e), before);
+        e.map(0x0300_0000, 0x1000);
+        assert!(differ(hashes(&e), before));
+        // A page below the cached ones goes in at the front of the cache.
+        e.map(0x01ff_f000, 0x1000);
+        assert!(differ(hashes(&e), before));
+    }
+
+    /// A page's number is a step of its own in its hash: a page that starts with its own address
+    /// hashes apart from such a page at another address, with the cache and without. A hash that
+    /// only began from the number would cancel it against the first word.
+    #[test]
+    fn a_page_starting_with_its_own_address_keeps_its_number() {
+        let hashes = |page: u32| {
+            let mut e = Engine::new();
+            e.map(page, 0x1000);
+            e.mem.set_u32(page, page);
+            let mut cache = PageHashes::default();
+            (
+                memory_hash(&e, None, false, false),
+                memory_hash_cached(&e, None, false, false, &mut cache),
+            )
+        };
+        let (a, b) = (hashes(0x0300_0000), hashes(0x0310_0000));
+        assert_ne!(a.0, b.0);
+        assert_ne!(a.1, b.1);
+    }
+
     /// NaN payloads differ by default, and may be let through where the float rule accepts it:
     /// in the return, in memory and in a call's words. A NaN against a number never is.
     #[test]
@@ -3644,10 +3928,32 @@ mod tests {
     fn write_quieted_after_zero(e: &mut Engine, p: Ptr) {
         e.mem.set_u32(p.addr() + 4, 0x7ff0_0000);
     }
+    fn write_negative_signalling_f32(e: &mut Engine, p: Ptr) {
+        e.mem.set_u32(p.addr(), 5);
+        e.mem.set_u32(p.addr() + 4, 0xffbf_1234);
+    }
+    fn write_negative_quieted_f32(e: &mut Engine, p: Ptr) {
+        e.mem.set_u32(p.addr(), 5);
+        e.mem.set_u32(p.addr() + 4, x87_quiet_bits(0xffbf_1234));
+    }
+    fn write_negative_signalling_f64(e: &mut Engine, p: Ptr) {
+        e.mem.set_u32(p.addr() + 4, 0xfff7_0000);
+    }
+    fn write_negative_quieted_f64(e: &mut Engine, p: Ptr) {
+        e.mem.set_u32(p.addr() + 4, 0xfff7_0000 | 0x0008_0000);
+    }
+    fn call_negative_signalling_f32(e: &mut Engine, _: Ptr) {
+        e.call(CALLEE, &[5, 0xffbf_1234]);
+    }
+    fn call_negative_quieted_f32(e: &mut Engine, _: Ptr) {
+        e.call(CALLEE, &[5, x87_quiet_bits(0xffbf_1234)]);
+    }
 
     /// A signalling `f32` NaN that one side copies and the other quiets (0x7fb00000, 0x7ff00000) is
     /// the same NaN under `allow_nan_payloads`, whatever the word below it holds: both sides read it
-    /// alike, so the word below is handled alike.
+    /// alike, so the word below is handled alike. So is a negative one the x87 quiets into a small
+    /// negative integer (0xffbf1234 into 0xffff1234, an `f64`'s 0xfff70000 into 0xffff0000), in
+    /// memory and in a call's words.
     #[test]
     fn a_quieted_nan_is_read_alike_on_both_sides() {
         let same = |a: (u32, AbiFn), b: (u32, AbiFn)| {
@@ -3660,6 +3966,19 @@ mod tests {
         assert!(same(
             crate::entry!(0x0040_2000, write_signalling_after_zero(Ptr)),
             crate::entry!(0x0040_2000, write_quieted_after_zero(Ptr))
+        ));
+        assert_eq!(x87_quiet_bits(0xffbf_1234), 0xffff_1234);
+        assert!(same(
+            crate::entry!(0x0040_2000, write_negative_signalling_f32(Ptr)),
+            crate::entry!(0x0040_2000, write_negative_quieted_f32(Ptr))
+        ));
+        assert!(same(
+            crate::entry!(0x0040_2000, write_negative_signalling_f64(Ptr)),
+            crate::entry!(0x0040_2000, write_negative_quieted_f64(Ptr))
+        ));
+        assert!(same(
+            crate::entry!(0x0040_2000, call_negative_signalling_f32(Ptr)),
+            crate::entry!(0x0040_2000, call_negative_quieted_f32(Ptr))
         ));
     }
 
@@ -3818,23 +4137,146 @@ mod tests {
         local_pair(e, 2, 0xffff_ffff);
     }
 
-    /// Behind a stack word a small negative integer is no NaN under `allow_nan_payloads`: it stays
-    /// as it is and the word below it still compares, so (3, -1) and (2, -1) differ.
+    fn words_three_minus_one(e: &mut Engine) {
+        e.call(CALLEE, &[3, 0xffff_ffff]);
+    }
+    fn words_two_minus_one(e: &mut Engine) {
+        e.call(CALLEE, &[2, 0xffff_ffff]);
+    }
+    fn memory_pair(e: &mut Engine, p: u32, low: u32, high: u32) {
+        e.mem.set_u32(p, low);
+        e.mem.set_u32(p + 4, high);
+    }
+    fn memory_three_minus_one(e: &mut Engine, p: u32) {
+        memory_pair(e, p, 3, 0xffff_ffff);
+    }
+    fn memory_two_minus_one(e: &mut Engine, p: u32) {
+        memory_pair(e, p, 2, 0xffff_ffff);
+    }
+    fn memory_minus_one(e: &mut Engine, p: u32) {
+        memory_pair(e, p, 0, 0xffff_ffff);
+    }
+    fn memory_minus_two(e: &mut Engine, p: u32) {
+        memory_pair(e, p, 0, 0xffff_fffe);
+    }
+    fn memory_lowest_integer(e: &mut Engine, p: u32) {
+        memory_pair(e, p, 3, 0xffff_0000);
+    }
+    fn memory_lowest_integer_after_two(e: &mut Engine, p: u32) {
+        memory_pair(e, p, 2, 0xffff_0000);
+    }
+    fn memory_highest_nan(e: &mut Engine, p: u32) {
+        memory_pair(e, p, 3, 0xfffe_ffff);
+    }
+    fn memory_highest_nan_after_two(e: &mut Engine, p: u32) {
+        memory_pair(e, p, 2, 0xfffe_ffff);
+    }
+
+    /// A small negative integer is no NaN under `allow_nan_payloads`, behind a stack word, as a
+    /// call's word and in memory: it stays as it is and the word below it still compares, so
+    /// (3, -1) and (2, -1) differ, and so do -1 and -2. The line is at 0xffff0000: (3, 0xffff0000)
+    /// and (2, 0xffff0000) differ, while 0xfffeffff is still an `f64` NaN that hides the word below.
     #[test]
-    fn nan_payloads_keep_small_negative_integers_behind_a_stack_word() {
-        let report = Diff::new(crate::entry!(0x0040_2000, local_three_minus_one()))
-            .translation(crate::entry!(0x0040_2000, local_two_minus_one()).1)
+    fn nan_payloads_keep_small_negative_integers() {
+        let calling = |typed: (u32, AbiFn), translation: (u32, AbiFn)| {
+            Diff::new(typed)
+                .translation(translation.1)
+                .control_words(&[OTHER_THREADS])
+                .setup(|e, _| {
+                    e.register(CALLEE, |_, _| Ret::default());
+                    vec![]
+                })
+                .allow_nan_payloads()
+                .run()
+        };
+        for report in [
+            calling(
+                crate::entry!(0x0040_2000, local_three_minus_one()),
+                crate::entry!(0x0040_2000, local_two_minus_one()),
+            ),
+            calling(
+                crate::entry!(0x0040_2000, words_three_minus_one()),
+                crate::entry!(0x0040_2000, words_two_minus_one()),
+            ),
+        ] {
+            assert!(
+                matches!(
+                    report.first.first().map(|d| &d.what),
+                    Some(Found::Call { at: 1, .. })
+                ),
+                "{report}"
+            );
+        }
+        let writing = |typed: (u32, AbiFn), translation: (u32, AbiFn)| {
+            Diff::new(typed)
+                .translation(translation.1)
+                .control_words(&[OTHER_THREADS])
+                .setup(|e, _| vec![e.mem.alloc(16)])
+                .allow_nan_payloads()
+                .run()
+        };
+        for report in [
+            writing(
+                crate::entry!(0x0040_2000, memory_three_minus_one(u32)),
+                crate::entry!(0x0040_2000, memory_two_minus_one(u32)),
+            ),
+            writing(
+                crate::entry!(0x0040_2000, memory_minus_two(u32)),
+                crate::entry!(0x0040_2000, memory_minus_one(u32)),
+            ),
+            writing(
+                crate::entry!(0x0040_2000, memory_lowest_integer(u32)),
+                crate::entry!(0x0040_2000, memory_lowest_integer_after_two(u32)),
+            ),
+        ] {
+            assert!(!report.is_same(), "{report}");
+        }
+        let report = writing(
+            crate::entry!(0x0040_2000, memory_highest_nan(u32)),
+            crate::entry!(0x0040_2000, memory_highest_nan_after_two(u32)),
+        );
+        assert!(report.is_same(), "{report}");
+    }
+
+    fn nothing(_: &mut Engine) {}
+    fn nothing_either(_: &mut Engine) {}
+
+    /// The guest space's last page compares like any other (its end, 2^32, is no `u32`).
+    #[test]
+    fn the_last_page_compares_like_any_other() {
+        let report = Diff::new(crate::entry!(0x0040_2000, nothing()))
+            .translation(crate::entry!(0x0040_2000, nothing_either()).1)
+            .control_words(&[OTHER_THREADS])
+            .setup(|e, _| {
+                e.map(0xffff_f000, 32);
+                vec![]
+            })
+            .run();
+        assert!(report.is_same(), "{report}");
+    }
+
+    fn calls_with_a_local(e: &mut Engine) {
+        e.with_stack(8, |e, local| {
+            e.call(CALLEE, &[local.addr()]);
+        });
+    }
+
+    /// A panic in the harness's own code at a call is the test's failure, not a stop of the guest's
+    /// that `expect_stops` would let pass: here a local said to run far past the stack's end.
+    #[test]
+    #[should_panic(expected = "unmapped")]
+    fn a_panic_in_the_harness_is_no_stop() {
+        Diff::new(crate::entry!(0x0040_2000, calls_with_a_local()))
+            .translation(crate::entry!(0x0040_2000, calls_with_a_local()).1)
             .control_words(&[OTHER_THREADS])
             .setup(|e, _| {
                 e.register(CALLEE, |_, _| Ret::default());
                 vec![]
             })
-            .allow_nan_payloads()
-            .run();
-        assert!(
-            matches!(report.first[0].what, Found::Call { at: 1, .. }),
-            "{report}"
-        );
+            .local_at(CALLEE, 0, 0x0100_0000)
+            .expect_stops(|_| true)
+            .run()
+            .assert_same();
     }
 
     /// How the tolerance counts: ulps of an `f32` by its bits, ST0 in `f32` ulps at its magnitude,
@@ -3941,8 +4383,21 @@ mod tests {
 
     // ---- What the second review asked ----------------------------------------------------
 
+    fn calls_from(e: &mut Engine, late: u32) {
+        for i in 0..1500 {
+            e.call(CALLEE, &[if i < 1100 { i } else { late }]);
+        }
+    }
+    fn calls_late_one(e: &mut Engine) {
+        calls_from(e, 1);
+    }
+    fn calls_late_two(e: &mut Engine) {
+        calls_from(e, 2);
+    }
+
     /// `expect_stops` covers the inputs it states: a bad pointer outside them still fails, and an
-    /// input it states has to stop.
+    /// input it states has to stop. A spent call budget is no stop of the guest's: the calls past it
+    /// went uncompared, so it fails on every input.
     #[test]
     fn expect_stops_covers_only_the_inputs_it_states() {
         let diff = |inputs: &'static [u32]| {
@@ -3975,6 +4430,22 @@ mod tests {
             })
             .run();
         assert_eq!(report.first[0].what, Found::ExpectedStop, "{report}");
+        // Both sides spend the budget before call 1101, where they part.
+        let report = Diff::new(crate::entry!(0x0040_2000, calls_late_one()))
+            .translation(crate::entry!(0x0040_2000, calls_late_two()).1)
+            .control_words(&[OTHER_THREADS])
+            .expect_stops(|_| true)
+            .max_calls(1000)
+            .setup(|e, _| {
+                e.register(CALLEE, |_, _| Ret::default());
+                vec![]
+            })
+            .run();
+        assert_eq!(report.found, 1, "{report}");
+        assert!(
+            matches!(&report.first[0].what, Found::StoppedAlike { message } if message.starts_with("call budget spent")),
+            "{report}"
+        );
     }
 
     #[test]

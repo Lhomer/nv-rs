@@ -81,7 +81,8 @@
 00652190	0	nv-rs thread races
 0066e010	0	nv-rs causes keep no witness lists
 0066e440	0	nv-rs causes keep no witness lists
-0068f320	1	ITR
+0068f320	0	ITR
+007006c0	1	nv-rs screen fades cover wide screens
 007052f0	0	xNVSE
 00707e30	2	nv-rs equipment stats
 0070bc20	1	nv-rs quick loot
@@ -108,6 +109,7 @@
 007acb60	0	nv-rs facial hair by race folder
 007adce0	0	nv-rs facial hair by race folder
 007b4b50	1	nv-rs facial hair by race folder
+007cb7d0	1	nv-rs the pause backdrop covers the screen
 007cc6e0	4	nv-rs field of view in the game's settings,nv-rs graphics in the game's settings,nv-rs weighty combat
 007cf9a0	1	nv-rs quick start
 007e8890	1	nv-rs weighty combat
