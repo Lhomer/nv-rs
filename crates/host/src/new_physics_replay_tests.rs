@@ -23,22 +23,13 @@ const FAKE_CONTROLLER: u32 = 0x0200_e800;
 /// AI was fixed with the legs' blend, `RELEASE_FOR`).
 const KNOWN_OPEN: &[(&str, &str)] = &[];
 
-/// Open over Patrick's PC run on 5f52c0e (`replays/pc-5f52c0e.txt`), each reported to him:
-/// - `downed-face-down`, down again of its own and the AI never has it again: acted as the
-///   self-test's plan acts it (its light hit 1.5 s after it went down, as rising begins), New
-///   Physics' rise sits up (the torso 25 to 29 degrees from upright, the pelvis 9 to 12 units up)
-///   with a hand planted 25 units out carrying 350 to 500 N, never brings its feet under it, and
-///   is given up and tried again. The planted-hands rise's step from sitting to crouching, not the
-///   integration's; Patrick's PC run on 8a9b4a4's face down rise stands (its replay passes).
-/// - `trench` (made-up bumps, 37-degree slopes everywhere) passes since the actor's nudge clear of
-///   them is capped (Patrick's 14:56 clip); its limp arm had lain 5.1 units under the ground once.
-/// - With the 3 s settle, `downed-face-down`'s rise never ends upright either (its rise from lying
-///   flat, as on 8c17bf8 below).
-const KNOWN_OPEN_PC_5F52C0E: &[(&str, &str)] = &[
-    ("downed-face-down", "the AI has it again"),
-    ("downed-face-down", "never down again of its own"),
-    ("downed-face-down", "the rise ends with no snap"),
-];
+/// Open over Patrick's PC run on 5f52c0e (`replays/pc-5f52c0e.txt`), each reported to him: none.
+/// `downed-face-down` (New Physics' rise sat up, never brought its feet under it and was given up)
+/// stands since Delirium's pose lying is drawn out of the ground (`delirium_np::lift_out`): its
+/// rise had begun with New Physics' bodies put into the floor under the stand-in lying flat.
+/// `trench` (made-up bumps, 37-degree slopes everywhere) passes since the actor's nudge clear of
+/// them is capped (Patrick's 14:56 clip).
+const KNOWN_OPEN_PC_5F52C0E: &[(&str, &str)] = &[];
 
 /// The way from the player through the target (flat, unit): the way its plan's first hit from the
 /// front pushes (from behind, the other way); a scenario with no plan, its first hit's.
@@ -497,19 +488,10 @@ fn the_range_obstacles_never_shove_the_body() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
-/// Open over Patrick's PC run on 8c17bf8 (`replays/pc-8c17bf8.txt`), each reported to him:
-/// - `downed-face-down`: with the 3 s settle (`DL_SETTLE`, Patrick's rule) the rise begins from the
-///   stand-in lying flat on its front, as on 5f52c0e's `downed-face-down` below: New Physics' rise
-///   of an actor with no weapon drawn (the tests' mannequin; the rise from the front's stages, onto
-///   the knees and a foot forward, are an armed actor's) sits up, the torso 44 degrees from
-///   upright, never brings its feet under it, and is given up three times. Begun 0.9 s after it
-///   went down, before it lay flat, it stood. The planted-hands rise from the front, not the
-///   integration's.
-const KNOWN_OPEN_PC_8C17BF8: &[(&str, &str)] = &[
-    ("downed-face-down", "the rise ends with no snap"),
-    ("downed-face-down", "the AI has it again"),
-    ("downed-face-down", "never down again of its own"),
-];
+/// Open over Patrick's PC run on 8c17bf8 (`replays/pc-8c17bf8.txt`), each reported to him: none.
+/// `downed-face-down` (its rise from lying flat on its front sat up and was given up three times)
+/// stands since Delirium's pose lying is drawn out of the ground (`delirium_np::lift_out`).
+const KNOWN_OPEN_PC_8C17BF8: &[(&str, &str)] = &[];
 
 /// Patrick's PC run on 8c17bf8 (the game's self-test with Delirium, its flat scenarios on clear
 /// ground; `replays/pc-8c17bf8.txt`), run again over the stand-in, each scenario acted by its

@@ -24,6 +24,10 @@ that came of it (item 3):
   or a box's edge (`np_body::in_walls`): a body propped on the rail's bar, lifted, went into the
   bar at 65 to 430 kN. Over the sunk stand-in: drawn at most 2.6 u under, seat 0.7 kN, every rise
   stands. New test `a_body_lying_sunk_into_the_ground_is_drawn_out_of_it` (10.8 u before).
+- It also mends the face-down rise that was open on Patrick's PC runs on 5f52c0e and 8c17bf8:
+  New Physics' bodies put into the floor under the stand-in lying flat (its parts' radius under
+  theirs) sat up and were given up three times. They stand now, and the known-open lists are
+  empty.
 - Not done, waiting for the clip's log lines: item 1 (the failed rises, the 0.5 s pop-up, never up
   after the AMR), item 4 (the thighs 82 degrees out from a heap, the arms 167 degrees while down),
   item 5 (the let-go after the 17.244 9mm: 4.5 s staggering, then down at the rail). In CI a rise
