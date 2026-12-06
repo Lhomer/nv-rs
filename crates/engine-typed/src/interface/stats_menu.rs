@@ -1368,11 +1368,12 @@ fn effect_duration(e: &mut Engine, effect: u32) -> u32 {
     e.call(EFFECT_GET_DURATION, &args![effect]).u32()
 }
 
-/// lStewieAl's Tweaks' `EffectItemGetModifiedDuration` (row S0066, main.h): the effect item's
+/// lStewieAl's Tweaks' `EffectItemGetModifiedDuration` (row S0066): the effect item's
 /// duration (+8, a whole number made a float), for an effect whose setting (+0x14) is not
 /// hostile (`effectFlags` +0x58 bit 1) changed by the player's (`011dea3c`)
 /// `ModifyPositiveChemDuration` perk entries (`ApplyPerkModifiers` `005e58f0`, entry point
-/// 0x19), cut to a whole number. As the translation's (`statsmenu.rs`).
+/// 0x19), cut to a whole number (`_ftol2`: a truncating `FISTP qword`, its low word). As the
+/// translation's (`statsmenu.rs`).
 fn stewie_modified_duration(e: &mut Engine, effect: u32) -> u32 {
     let mut duration = e.mem.u32(effect.wrapping_add(8)) as f32;
     let setting = e.mem.u32(effect.wrapping_add(0x14));
@@ -1385,7 +1386,7 @@ fn stewie_modified_duration(e: &mut Engine, effect: u32) -> u32 {
             e.mem.f32(value.addr())
         });
     }
-    duration as u32
+    super::bits(super::low_dword_signed(fistp_chop64(f64::from(duration))))
 }
 
 // Typed from 007e0b20

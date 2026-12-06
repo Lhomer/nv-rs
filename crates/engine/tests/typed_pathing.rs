@@ -13713,7 +13713,13 @@ fn ops_node(e: &mut Engine, children: bool) -> u32 {
 
 #[test]
 fn door_opened() {
-    door_opened_with(false);
+    Diff::new(entry!(0x006c_0dc0, obstacle_ops::door_opened(Ptr, u32)))
+        .common()
+        .plain(0x006c_0dc0)
+        .inputs(&door_opened_inputs())
+        .setup(door_opened_setup(false))
+        .run()
+        .assert_same();
 }
 
 /// nv-rs's lStewieAl's Tweaks row S0242 (`NavMeshObstacleDoorTypeFix`): with the row on, a
@@ -13721,40 +13727,50 @@ fn door_opened() {
 /// carries the row; the native family's body must too, or the row is lost with the family on).
 #[test]
 fn door_opened_with_stewie_s0242() {
-    door_opened_with(true);
-}
-
-fn door_opened_with(stewie: bool) {
     Diff::new(entry!(0x006c_0dc0, obstacle_ops::door_opened(Ptr, u32)))
         .common()
         .plain(0x006c_0dc0)
-        .inputs(&[
-            Input::Of(&[0, 0x1c]),
-            Input::Of(&[0, 1]),
-            Input::Of(&[0, 1, 2, 3]),
-            Input::Of(&[0, 1, 2, 3]),
-        ])
-        .setup(move |e, case| {
-            e.set_stewie(
-                engine_core::extend::stewie::NAV_MESH_OBSTACLE_DOORS_ONLY,
-                stewie,
-            );
-            stand_ins(e);
-            obstacle_ops_stubs(e);
-            ops_obstacles_enabled(e);
-            e.mem.set_u32(OP_FORM_TYPE, case.word(0));
-            e.mem.set_u32(OP_SLIDING, case.word(1));
-            e.mem.set_u32(OP_CONTAINS, case.word(2));
-            e.mem.set_u32(OP_MAP, case.word(3));
-            vec![ops_manager(e, 0), ops_reference(e)]
-        })
+        .inputs(&door_opened_inputs())
+        .setup(door_opened_setup(true))
         .run()
         .assert_same();
 }
 
+fn door_opened_inputs() -> Vec<Input> {
+    vec![
+        Input::Of(&[0, 0x1c]),
+        Input::Of(&[0, 1]),
+        Input::Of(&[0, 1, 2, 3]),
+        Input::Of(&[0, 1, 2, 3]),
+    ]
+}
+
+fn door_opened_setup(stewie: bool) -> impl Fn(&mut Engine, &Case) -> Vec<u32> + 'static {
+    move |e, case| {
+        e.set_stewie(
+            engine_core::extend::stewie::NAV_MESH_OBSTACLE_DOORS_ONLY,
+            stewie,
+        );
+        stand_ins(e);
+        obstacle_ops_stubs(e);
+        ops_obstacles_enabled(e);
+        e.mem.set_u32(OP_FORM_TYPE, case.word(0));
+        e.mem.set_u32(OP_SLIDING, case.word(1));
+        e.mem.set_u32(OP_CONTAINS, case.word(2));
+        e.mem.set_u32(OP_MAP, case.word(3));
+        vec![ops_manager(e, 0), ops_reference(e)]
+    }
+}
+
 #[test]
 fn door_gone() {
-    door_gone_with(false);
+    Diff::new(entry!(0x006c_1060, obstacle_ops::door_gone(Ptr, u32)))
+        .common()
+        .plain(0x006c_1060)
+        .inputs(&door_gone_inputs())
+        .setup(door_gone_setup(false))
+        .run()
+        .assert_same();
 }
 
 /// nv-rs's lStewieAl's Tweaks row S0242 (`NavMeshObstacleDoorTypeFix`): with the row on, a
@@ -13762,33 +13778,37 @@ fn door_gone() {
 /// carries the row; the native family's body must too, or the row is lost with the family on).
 #[test]
 fn door_gone_with_stewie_s0242() {
-    door_gone_with(true);
-}
-
-fn door_gone_with(stewie: bool) {
     Diff::new(entry!(0x006c_1060, obstacle_ops::door_gone(Ptr, u32)))
         .common()
         .plain(0x006c_1060)
-        .inputs(&[
-            Input::Of(&[0, 0x1c]),
-            Input::Of(&[0, 1]),
-            Input::Of(&[0, 1, 2, 3]),
-        ])
-        .setup(move |e, case| {
-            e.set_stewie(
-                engine_core::extend::stewie::NAV_MESH_OBSTACLE_DOORS_ONLY,
-                stewie,
-            );
-            stand_ins(e);
-            obstacle_ops_stubs(e);
-            ops_obstacles_enabled(e);
-            e.mem.set_u32(OP_FORM_TYPE, case.word(0));
-            e.mem.set_u32(OP_SLIDING, case.word(1));
-            e.mem.set_u32(OP_CONTAINS, case.word(2));
-            vec![ops_manager(e, 0), ops_reference(e)]
-        })
+        .inputs(&door_gone_inputs())
+        .setup(door_gone_setup(true))
         .run()
         .assert_same();
+}
+
+fn door_gone_inputs() -> Vec<Input> {
+    vec![
+        Input::Of(&[0, 0x1c]),
+        Input::Of(&[0, 1]),
+        Input::Of(&[0, 1, 2, 3]),
+    ]
+}
+
+fn door_gone_setup(stewie: bool) -> impl Fn(&mut Engine, &Case) -> Vec<u32> + 'static {
+    move |e, case| {
+        e.set_stewie(
+            engine_core::extend::stewie::NAV_MESH_OBSTACLE_DOORS_ONLY,
+            stewie,
+        );
+        stand_ins(e);
+        obstacle_ops_stubs(e);
+        ops_obstacles_enabled(e);
+        e.mem.set_u32(OP_FORM_TYPE, case.word(0));
+        e.mem.set_u32(OP_SLIDING, case.word(1));
+        e.mem.set_u32(OP_CONTAINS, case.word(2));
+        vec![ops_manager(e, 0), ops_reference(e)]
+    }
 }
 
 #[test]
@@ -26588,19 +26608,6 @@ fn tds_door(e: &mut Engine, locked: bool, worldspace: u32) -> u32 {
 
 #[test]
 fn tds_get_node_connections() {
-    tds_get_node_connections_with(false, &[0, 1, 2, 3, 4, 5]);
-}
-
-/// nv-rs's lStewieAl's Tweaks row S0169 (`patchFixRareNullTeleportDoorCrash`, `006f37ad`): with the
-/// row on, a null door in the node's door list is passed over, native as translated (the
-/// translation carries the row; the native family's body must too, or the row is lost with the
-/// family on). Variant 6 is that list.
-#[test]
-fn tds_get_node_connections_with_stewie_s0169() {
-    tds_get_node_connections_with(true, &[0, 2, 6]);
-}
-
-fn tds_get_node_connections_with(stewie: bool, variants: &'static [u32]) {
     for base in BY_THREAD {
         Diff::new(entry!(
             0x006f_36d0,
@@ -26611,75 +26618,110 @@ fn tds_get_node_connections_with(stewie: bool, variants: &'static [u32]) {
         .plain(0x006f_36d0)
         .translation_calls_plainly(&tds_plain(0x006f_36d0))
         .inputs(&[
-            Input::Of(variants),
+            Input::Of(&[0, 1, 2, 3, 4, 5]),
             Input::F32Swept(0x4080_0000),
             Input::F32Swept(0x42c8_0000),
             Input::Of(&[0, 1, 2]),
         ])
         .max_cases(128)
         .float_sweep(FLOAT_SWEEP)
-        .setup(move |e, case| {
-            e.set_stewie(engine_core::extend::stewie::RARE_NULL_TELEPORT_DOOR, stewie);
-            tds_stand_ins(e);
-            let search = tds_search(e, 100.0);
-            let variant = case.word(0);
-            let node = tds_node(e, f32::from_bits(bits(case, 1)), 0.0);
-            e.mem
-                .set_f32(search + 0x209c, f32::from_bits(bits(case, 2)));
-            let neighbours = e.mem.alloc(0x14);
-            match variant {
-                // Gather only: no actor and lock mode 0, worldspace node.
-                0 => {
-                    e.mem.set_u8(node + 8, 1);
-                    e.mem.set_u32(node + 0xc, 0x4000);
-                }
-                // Gather only, cell node.
-                1 => {
-                    e.mem.set_u8(node + 8, 0);
-                    e.mem.set_u32(node + 0x10, 0x5000);
-                }
-                // A full door run in lock mode 2 (locked: the penalty applies).
-                2..=5 => {
-                    e.mem.set_u8(node + 8, 1);
-                    e.mem.set_u32(node + 0xc, 0x4000);
-                    e.mem.set_u32(node + 0x18, 0x4120_0000);
-                    point_at(e, node + 0x18, [0x4120_0000, 0x4120_0000, 0x4120_0000]);
-                    e.register(0x0059_bb30, |_, _| ret(1));
-                    let locked = variant == 3;
-                    let worldspace = if variant == 4 { 0x4000 } else { 0 };
-                    let door = tds_door(e, locked, worldspace);
-                    let doors = search + 0x20a4;
-                    let data = e.mem.alloc(8);
-                    e.mem.set_u32(data, door);
-                    e.mem.set_u32(doors + 4, data);
-                    e.mem.set_u32(doors + 8, 1);
-                    e.mem.set_u32(doors + 0xc, 1);
-                    e.mem.set_u32(search + 0x2098, u32::from(variant == 4));
-                    e.mem.set_u32(search + 0x20a0, 0x1234);
-                    e.mem.set_u32(search + 0x20b4, u32::from(variant != 5) * 2);
-                    if variant == 4 {
-                        e.mem.set_u32(search + 0x205c, 0x9999);
-                    }
-                }
-                // A null door in the list (S0169's case; the exe reads its flags), with an actor so
-                // the door loop runs.
-                6 => {
-                    e.mem.set_u8(node + 8, 1);
-                    e.mem.set_u32(node + 0xc, 0x4000);
-                    e.mem.set_u32(search + 0x20a0, 0x1234);
-                    e.mem.set_u32(search + 0x20b4, 2);
-                    let doors = search + 0x20a4;
-                    let data = e.mem.alloc(8);
-                    e.mem.set_u32(doors + 4, data);
-                    e.mem.set_u32(doors + 8, 1);
-                    e.mem.set_u32(doors + 0xc, 1);
-                }
-                _ => {}
-            }
-            vec![search, node, neighbours]
-        })
+        .setup(tds_get_node_connections_setup(false))
         .run()
         .assert_same();
+    }
+}
+
+/// nv-rs's lStewieAl's Tweaks row S0169 (`patchFixRareNullTeleportDoorCrash`, `006f37ad`): with the
+/// row on, a null door in the node's door list is passed over, native as translated (the
+/// translation carries the row; the native family's body must too, or the row is lost with the
+/// family on). Variant 6 is that list.
+#[test]
+fn tds_get_node_connections_with_stewie_s0169() {
+    for base in BY_THREAD {
+        Diff::new(entry!(
+            0x006f_36d0,
+            teleport_door::get_node_connections(Ptr, u32, Ptr) -> bool
+        ))
+        .common()
+        .by(base)
+        .plain(0x006f_36d0)
+        .translation_calls_plainly(&tds_plain(0x006f_36d0))
+        .inputs(&[
+            Input::Of(&[0, 2, 6]),
+            Input::F32Swept(0x4080_0000),
+            Input::F32Swept(0x42c8_0000),
+            Input::Of(&[0, 1, 2]),
+        ])
+        .max_cases(128)
+        .float_sweep(FLOAT_SWEEP)
+        .setup(tds_get_node_connections_setup(true))
+        .run()
+        .assert_same();
+    }
+}
+
+fn tds_get_node_connections_setup(
+    stewie: bool,
+) -> impl Fn(&mut Engine, &Case) -> Vec<u32> + 'static {
+    move |e, case| {
+        e.set_stewie(engine_core::extend::stewie::RARE_NULL_TELEPORT_DOOR, stewie);
+        tds_stand_ins(e);
+        let search = tds_search(e, 100.0);
+        let variant = case.word(0);
+        let node = tds_node(e, f32::from_bits(bits(case, 1)), 0.0);
+        e.mem
+            .set_f32(search + 0x209c, f32::from_bits(bits(case, 2)));
+        let neighbours = e.mem.alloc(0x14);
+        match variant {
+            // Gather only: no actor and lock mode 0, worldspace node.
+            0 => {
+                e.mem.set_u8(node + 8, 1);
+                e.mem.set_u32(node + 0xc, 0x4000);
+            }
+            // Gather only, cell node.
+            1 => {
+                e.mem.set_u8(node + 8, 0);
+                e.mem.set_u32(node + 0x10, 0x5000);
+            }
+            // A full door run in lock mode 2 (locked: the penalty applies).
+            2..=5 => {
+                e.mem.set_u8(node + 8, 1);
+                e.mem.set_u32(node + 0xc, 0x4000);
+                e.mem.set_u32(node + 0x18, 0x4120_0000);
+                point_at(e, node + 0x18, [0x4120_0000, 0x4120_0000, 0x4120_0000]);
+                e.register(0x0059_bb30, |_, _| ret(1));
+                let locked = variant == 3;
+                let worldspace = if variant == 4 { 0x4000 } else { 0 };
+                let door = tds_door(e, locked, worldspace);
+                let doors = search + 0x20a4;
+                let data = e.mem.alloc(8);
+                e.mem.set_u32(data, door);
+                e.mem.set_u32(doors + 4, data);
+                e.mem.set_u32(doors + 8, 1);
+                e.mem.set_u32(doors + 0xc, 1);
+                e.mem.set_u32(search + 0x2098, u32::from(variant == 4));
+                e.mem.set_u32(search + 0x20a0, 0x1234);
+                e.mem.set_u32(search + 0x20b4, u32::from(variant != 5) * 2);
+                if variant == 4 {
+                    e.mem.set_u32(search + 0x205c, 0x9999);
+                }
+            }
+            // A null door in the list (S0169's case; the exe reads its flags), with an actor so
+            // the door loop runs.
+            6 => {
+                e.mem.set_u8(node + 8, 1);
+                e.mem.set_u32(node + 0xc, 0x4000);
+                e.mem.set_u32(search + 0x20a0, 0x1234);
+                e.mem.set_u32(search + 0x20b4, 2);
+                let doors = search + 0x20a4;
+                let data = e.mem.alloc(8);
+                e.mem.set_u32(doors + 4, data);
+                e.mem.set_u32(doors + 8, 1);
+                e.mem.set_u32(doors + 0xc, 1);
+            }
+            _ => {}
+        }
+        vec![search, node, neighbours]
     }
 }
 
@@ -34150,7 +34192,13 @@ fn remove_obstacle_for_reference() {
 
 #[test]
 fn on_door_close() {
-    on_door_close_with(false);
+    Diff::new(entry!(0x006c_0f10, obstacle_ops::on_door_close(Ptr, u32)))
+        .common()
+        .plain(0x006c_0f10)
+        .inputs(&on_door_close_inputs())
+        .setup(on_door_close_setup(false))
+        .run()
+        .assert_same();
 }
 
 /// nv-rs's lStewieAl's Tweaks row S0242 (`NavMeshObstacleDoorTypeFix`): with the row on, a
@@ -34158,41 +34206,45 @@ fn on_door_close() {
 /// carries the row; the native family's body must too, or the row is lost with the family on).
 #[test]
 fn on_door_close_with_stewie_s0242() {
-    on_door_close_with(true);
-}
-
-fn on_door_close_with(stewie: bool) {
     Diff::new(entry!(0x006c_0f10, obstacle_ops::on_door_close(Ptr, u32)))
         .common()
         .plain(0x006c_0f10)
-        .inputs(&[
-            Input::Of(&[0, 0x1c]),
-            Input::Of(&[0, 1]),
-            // The map cell: the form id map holds the door when it is set, `OpenDoorMap` with
-            // bit 1 and `ClosedDoorMap` with bit 0.
-            Input::Of(&[0, 1, 2, 3]),
-            Input::Of(&[0, 1, 2, 3]),
-            Input::Of(&[0, 1]),
-        ])
-        .setup(move |e, case| {
-            e.set_stewie(
-                engine_core::extend::stewie::NAV_MESH_OBSTACLE_DOORS_ONLY,
-                stewie,
-            );
-            batch24c_stubs(e);
-            e.mem.set_u8(0x011d_73e8, 1);
-            e.mem.set_u32(OP_FORM_TYPE, case.word(0));
-            e.mem.set_u32(OP_SLIDING, case.word(1));
-            e.mem.set_u32(OM_CELL_MAP, case.word(2));
-            e.mem.set_u32(OM_CONTAINS2, case.word(3));
-            reference_obstacle_array(e, OM_CELL_PREPARED, [(1, case.word(4)), (0, 1)]);
-            let manager = obstacle_manager(e, 0);
-            map_stand_in(e, manager + 0x100, MAP_HASH_OM, case.word(2) & 2 != 0);
-            map_stand_in(e, manager + 0x110, MAP_HASH_OM, case.word(2) & 1 != 0);
-            vec![manager, ops_reference(e)]
-        })
+        .inputs(&on_door_close_inputs())
+        .setup(on_door_close_setup(true))
         .run()
         .assert_same();
+}
+
+fn on_door_close_inputs() -> Vec<Input> {
+    vec![
+        Input::Of(&[0, 0x1c]),
+        Input::Of(&[0, 1]),
+        // The map cell: the form id map holds the door when it is set, `OpenDoorMap` with
+        // bit 1 and `ClosedDoorMap` with bit 0.
+        Input::Of(&[0, 1, 2, 3]),
+        Input::Of(&[0, 1, 2, 3]),
+        Input::Of(&[0, 1]),
+    ]
+}
+
+fn on_door_close_setup(stewie: bool) -> impl Fn(&mut Engine, &Case) -> Vec<u32> + 'static {
+    move |e, case| {
+        e.set_stewie(
+            engine_core::extend::stewie::NAV_MESH_OBSTACLE_DOORS_ONLY,
+            stewie,
+        );
+        batch24c_stubs(e);
+        e.mem.set_u8(0x011d_73e8, 1);
+        e.mem.set_u32(OP_FORM_TYPE, case.word(0));
+        e.mem.set_u32(OP_SLIDING, case.word(1));
+        e.mem.set_u32(OM_CELL_MAP, case.word(2));
+        e.mem.set_u32(OM_CONTAINS2, case.word(3));
+        reference_obstacle_array(e, OM_CELL_PREPARED, [(1, case.word(4)), (0, 1)]);
+        let manager = obstacle_manager(e, 0);
+        map_stand_in(e, manager + 0x100, MAP_HASH_OM, case.word(2) & 2 != 0);
+        map_stand_in(e, manager + 0x110, MAP_HASH_OM, case.word(2) & 1 != 0);
+        vec![manager, ops_reference(e)]
+    }
 }
 
 #[test]
