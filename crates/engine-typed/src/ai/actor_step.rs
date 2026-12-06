@@ -680,7 +680,15 @@ fn equip_or_reload(e: &mut Engine, actor: u32, animation: u32, equipped_form: u3
             ],
         );
     }
-    if index < clip && count != index && count != 0 {
+    // nv-rs's lStewieAl's Tweaks row S0159 (`patchFixInfiniteNPCLoopingReloads`,
+    // `SafeWrite8(0x8BAB65, 0x7E)`): the `JZ` after `count - index` becomes `JLE`, so a reload that
+    // would load more rounds than the actor carries (the index past the count) is not played again.
+    let more_to_load = if e.stewie(engine_core::extend::stewie::INFINITE_NPC_RELOADS) {
+        count > index
+    } else {
+        count != index
+    };
+    if index < clip && more_to_load && count != 0 {
         // A reload: the group of the weapon's own animation type.
         let form = entry_form(e, weapon);
         let kind = e.call(WEAPON_ANIM_TYPE, &args![form, 0u32]).u32();
@@ -711,7 +719,12 @@ fn equip_or_reload(e: &mut Engine, actor: u32, animation: u32, equipped_form: u3
     }
     let picked = u32::from(picked);
     play_group(e, current, picked, 1, 4);
-    if actor != player {
+    // nv-rs's lStewieAl's Tweaks row S0043 (`OnQueuedIdleFlagsCheckWeapNull` at `0x8BAC12`): an
+    // actor with no weapon form skips the weapon's group, as at the block's end, instead of reading
+    // it.
+    let no_weapon =
+        e.stewie(engine_core::extend::stewie::RELOAD_LOOP_NULL_WEAPON) && equipped_form == 0;
+    if actor != player && !no_weapon {
         let kind = e.call(WEAPON_ANIM_TYPE, &args![equipped_form, 0u32]).u32();
         let group = anim_group(e, actor, [kind, 0, 0, 0]);
         let group_type = e.call(ANIM_GROUP_GET_TYPE, &args![group]).u32();

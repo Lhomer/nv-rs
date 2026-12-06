@@ -1359,7 +1359,33 @@ fn effect_duration(e: &mut Engine, effect: u32) -> u32 {
             return duration;
         }
     }
+    // nv-rs's lStewieAl's Tweaks row S0066 writes the same call only while the exe's bytes are
+    // still there (`*(UInt32*)0x7E0C20 == 0xFFC238AC`): JIP LN NVSE loads first, so with G107
+    // answering above Tweaks' patch is not made.
+    if e.stewie(engine_core::extend::stewie::PIPBOY_CHEM_DURATION_PERKS) {
+        return stewie_modified_duration(e, effect);
+    }
     e.call(EFFECT_GET_DURATION, &args![effect]).u32()
+}
+
+/// lStewieAl's Tweaks' `EffectItemGetModifiedDuration` (row S0066, main.h): the effect item's
+/// duration (+8, a whole number made a float), for an effect whose setting (+0x14) is not
+/// hostile (`effectFlags` +0x58 bit 1) changed by the player's (`011dea3c`)
+/// `ModifyPositiveChemDuration` perk entries (`ApplyPerkModifiers` `005e58f0`, entry point
+/// 0x19), cut to a whole number. As the translation's (`statsmenu.rs`).
+fn stewie_modified_duration(e: &mut Engine, effect: u32) -> u32 {
+    let mut duration = e.mem.u32(effect.wrapping_add(8)) as f32;
+    let setting = e.mem.u32(effect.wrapping_add(0x14));
+    // No setting: Tweaks would read through a null pointer (the port's guard: no perks).
+    if setting != 0 && e.mem.u32(setting.wrapping_add(0x58)) & 1 == 0 {
+        let player = e.global::<u32>(0x011d_ea3c);
+        duration = e.with_stack(4, |e, value| {
+            e.mem.set_f32(value.addr(), duration);
+            e.call(0x005e_58f0, &args![0x19u32, player, value.addr()]);
+            e.mem.f32(value.addr())
+        });
+    }
+    duration as u32
 }
 
 // Typed from 007e0b20

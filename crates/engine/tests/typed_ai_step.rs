@@ -934,6 +934,27 @@ fn step_pending_actions_with_stewie_s0221() {
         .assert_same();
 }
 
+/// nv-rs's lStewieAl's Tweaks rows S0159 (`patchFixInfiniteNPCLoopingReloads`, `0x8BAB65`) and S0043
+/// (`OnQueuedIdleFlagsCheckWeapNull`, `0x8BAC12`): with the rows on, a reload past the rounds the
+/// actor carries is not played again and an actor with no weapon form skips the weapon's group,
+/// native as translated (the translation carries the rows; the native family's body must too, or
+/// the rows are lost with the family on).
+#[test]
+fn step_pending_actions_with_stewie_s0159_s0043() {
+    Diff::new(entry!(0x008b_a600, actor_step::pending_actions(Ptr<_>)))
+        .common()
+        .inputs(&[Input::Of(&SEEDS), Input::Flag])
+        .max_cases(192)
+        .setup(|e, case| {
+            e.set_stewie(engine_core::extend::stewie::INFINITE_NPC_RELOADS, true);
+            e.set_stewie(engine_core::extend::stewie::RELOAD_LOOP_NULL_WEAPON, true);
+            let w = world(e, case.word(0), case.word(1) != 0);
+            vec![w.actor]
+        })
+        .run()
+        .assert_same();
+}
+
 #[test]
 fn step_back_pack_test() {
     Diff::new(entry!(

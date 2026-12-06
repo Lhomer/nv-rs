@@ -6694,6 +6694,29 @@ fn xf_init_item() {
     .assert_same();
 }
 
+/// nv-rs's lStewieAl's Tweaks row S0131 (`OnGetMapMarkerReputationIDHook`, `0x416E17`): with the
+/// row on, a map marker's stored reputation id goes through `AddCompileIndex` with the file first,
+/// native as translated (the translation carries the row; the native family's body must too, or
+/// the row is lost with the family on).
+#[test]
+fn xf_init_item_with_stewie_s0131() {
+    Diff::new(entry!(
+        0x0041_6be0,
+        extra_data::init_item::init_item(u32, u32)
+    ))
+    .xf_case()
+    .inputs(&[Input::Of(XF_LIST_SEEDS)])
+    .setup(|e, case| {
+        e.set_stewie(
+            engine_core::extend::stewie::MAP_MARKER_REPUTATION_INDEX,
+            true,
+        );
+        xf_list_world(e, case.word(0))
+    })
+    .run()
+    .assert_same();
+}
+
 #[test]
 fn xf_save_list() {
     Diff::new(entry!(0x0041_2970, extra_data::save::save_list(u32)))

@@ -228,7 +228,7 @@ fn fix_up(e: &mut Engine, this: u32, reference: u32, file: u32, extra: u32, kind
                 drop_extra(e, this, extra);
             }
         }
-        0x2c => fix_up_map_marker(e, word_at(e, extra, EXTRA_PAYLOAD)),
+        0x2c => fix_up_map_marker(e, word_at(e, extra, EXTRA_PAYLOAD), file),
         0x37 => fix_up_enable_parent(e, this, reference, file, extra),
         // EXTRA_LINKED_REF: the linked reference, told about this one.
         0x51 => {
@@ -361,12 +361,29 @@ fn fix_up(e: &mut Engine, this: u32, reference: u32, file: u32, extra: u32, kind
 
 /// EXTRA_MAPMARKER: a travel location that is not visible is cleared (bit 1 and bit 0 of the flags
 /// byte +0xc), and the reputation id (+0x10) becomes the data handler's reputation form.
-fn fix_up_map_marker(e: &mut Engine, marker: u32) {
+fn fix_up_map_marker(e: &mut Engine, marker: u32, file: u32) {
     let flags = e.mem.u8(marker.wrapping_add(0x0c));
     if flags & 2 != 0 && flags & 1 == 0 {
         e.mem.set_u8(marker.wrapping_add(0x0c), flags & !2);
     }
-    let reputation_id = word_at(e, marker, 0x10);
+    // nv-rs's lStewieAl's Tweaks row S0131 (`OnGetMapMarkerReputationIDHook` at `0x416E17`): the
+    // stored reputation id (+0x10) goes through `AddCompileIndex` with the file first, so a
+    // plugin's marker names its own reputation, not the one at that id in the master.
+    let stored = word_at(e, marker, 0x10);
+    let reputation_id =
+        if stored != 0 && e.stewie(engine_core::extend::stewie::MAP_MARKER_REPUTATION_INDEX) {
+            e.with_stack(4, |e, local| {
+                e.mem.set_u32(local.addr(), stored);
+                typed_call!(
+                    forms::FAMILY,
+                    0x0048_5d50,
+                    forms::tesform::add_compile_index(e, local.addr(), file)
+                );
+                e.mem.u32(local.addr())
+            })
+        } else {
+            stored
+        };
     if reputation_id != 0 {
         let handler = e.mem.u32(DATA_HANDLER);
         let reputation = e

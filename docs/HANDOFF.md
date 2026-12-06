@@ -7,6 +7,38 @@ machinery runs.
 
 ## Resume here
 
+### Claude, 2026-12-06 (merge slaterain main b1f4272b..34df2b46, 17 commits)
+
+**Status: see the merge commit.** Merged exactly to 34df2b46 (#1408); 7a64a311 (#1409) and
+115ca6c8 (#1412) are not approved and left out. SpeedTreeRT (both halves), SpeedTree frond and leaf
+geometry, 95 unplaced functions (pathing, forms, Havok, lock-free, scene), pathfinding and magic
+native; screen fades and the pause backdrop cover screens wider than 16:9 (two fix rows); DirectInput
+buffered mouse reads get button events; the macOS launcher names Metal; diff harness work.
+- **Native drawing stays on by default** (60abe903 turned it off upstream for its final release
+  over an unsettled stutter question). `native_draw::wanted` reads `NV_NATIVE_DRAW` with
+  `parse_wanted` again (on unless 0, off, false or no); its docs, log lines and the d3d9device test
+  (`the_default_draws_natively_where_wgpu_alone_draws`) say so. Nothing broke with it on.
+- Conflicts: README (the fork's built-in list with upstream's 6,600 count), overridable.tsv (both
+  sides' rows; ITR's 0068f320 at upstream's 0 direct calls), dinput.rs (upstream's queued button
+  events with the fork's keyboard-and-mouse use count for the pad switch), host lib.rs (both
+  modules), the launcher's settings test (18 rows, upstream's renderer name).
+- The pause backdrop wraps `StartMenu::Create` (007cb7d0); the fork's FOV and graphics rows wrap
+  `CreateMenuElements` (007cc6e0), which Create still calls by address: both run. a77ad11b only
+  queues button events for a mouse with a buffer (the game sets none and reads the mouse through
+  `GetDeviceState`): mouse look and the title-screen fix are unchanged. The joined
+  `ContainerMenu::DoIdle` (b8aa23e1) is untouched.
+- **Stewie rows re-applied in native code** (each with a native-against-translation test with the
+  row on, failing before the re-apply): from this merge's pathfinding batch S0193 (006b8490) and
+  S0169 (006f36d0); S0242 in the three door handlers (006c0f10 new here; 006c0dc0 and 006c1060
+  were already native without it). An audit of every Stewie row in a native function also found
+  six left out by earlier merges, now re-applied: S0131 (InitItem 00416be0), S0199.12 (the list
+  box fill 00719ef0), S0182 and S0208 (the map menu's note sounds, 0079a660), S0066 (the stats
+  menu's chem durations, 007e0b20), S0159 and S0043 (the NPC reload, 008ba600).
+- Hygiene: no native code calls a fork row's address directly (`MobileObject::Move` 0092f260, the
+  perk, Havok and magic rows included).
+- **Next action:** Patrick: a clip with native drawing on (the default), the pause menu on a wide
+  screen, NPCs reloading and pathing through doors, and staggers (the let-go) on this build.
+
 ### Claude, 2026-12-05 (merge slaterain main 1e6d3d83..b1f4272b, 19 commits)
 
 **Status: see the merge commit.** SpeedTree's family, the AI actor update's per-frame steps, the

@@ -7120,6 +7120,42 @@ fn item_list_box_fn_00719ef0_diff() {
     .assert_same();
 }
 
+/// [`put_inventory`] with nv-rs's lStewieAl's Tweaks row S0199.12 on (`LIST_BOX_NULL_NAME`).
+fn put_inventory_stewie(e: &mut Engine, variant: u32) {
+    e.set_stewie(engine_core::extend::stewie::LIST_BOX_NULL_NAME, true);
+    put_inventory(e, variant);
+}
+
+/// nv-rs's lStewieAl's Tweaks row S0199.12: with the row on, the inventory's item with no form
+/// (so no name component) is named "", native as translated (the translation carries the row; the
+/// native family's body must too, or the row is lost with the family on).
+#[test]
+fn item_list_box_fn_00719ef0_with_stewie_s0199_12_diff() {
+    Diff::new(engine_core::entry!(
+        0x0071_9ef0,
+        interface::item_list_box::fn_00719ef0(Ptr, u32, u32, u32, u32, u8, u8)
+    ))
+    .in_arena_and(
+        &[
+            Arg::Object,
+            Arg::Word,
+            Arg::Code,
+            Arg::Word,
+            Arg::Code,
+            Arg::Byte,
+            Arg::Byte,
+        ],
+        CALLEES,
+        &[],
+        &INVENTORY_VARIANTS,
+        put_inventory_stewie,
+    )
+    .max_cases(48)
+    .max_calls(800)
+    .run()
+    .assert_same();
+}
+
 #[test]
 fn item_list_box_fn_00719c80_diff() {
     Diff::new(engine_core::entry!(
@@ -8089,6 +8125,35 @@ fn stats_menu_status_data_list_register_diff() {
         interface::stats_menu::stats_menu_status_data_list_register(Ptr, u32)
     ))
     .in_status_data(&[Arg::Ptr, Arg::Ptr])
+    .run()
+    .assert_same();
+}
+
+/// [`put_status_data`] with nv-rs's lStewieAl's Tweaks row S0066 on (`PIPBOY_CHEM_DURATION_PERKS`).
+fn put_status_data_stewie(e: &mut Engine, variant: u32) {
+    e.set_stewie(
+        engine_core::extend::stewie::PIPBOY_CHEM_DURATION_PERKS,
+        true,
+    );
+    put_status_data(e, variant);
+}
+
+/// nv-rs's lStewieAl's Tweaks row S0066 on: a new entry's duration is the effect's after the
+/// player's `ModifyPositiveChemDuration` perks, native as translated (the translation carries the
+/// row; the native family's body must too, or the row is lost with the family on).
+#[test]
+fn stats_menu_status_data_list_register_with_stewie_s0066_diff() {
+    Diff::new(engine_core::entry!(
+        0x007e_0b20,
+        interface::stats_menu::stats_menu_status_data_list_register(Ptr, u32)
+    ))
+    .in_arena_and(
+        &[Arg::Ptr, Arg::Ptr],
+        CALLEES,
+        &[],
+        &STATUS_DATA_VARIANTS,
+        put_status_data_stewie,
+    )
     .run()
     .assert_same();
 }
@@ -11562,6 +11627,49 @@ fn map_menu_update_playing_sounds_diff() {
     .in_map_world(&[Arg::MapMenu], &[10, 3, 4, 0], 1000)
     .run()
     .assert_same();
+}
+
+/// [`put_map_world`] with nv-rs's lStewieAl's Tweaks rows S0182 (`HOLOTAPE_EMPTY_SUBTITLE`) and
+/// S0208 (`MAP_KEEPS_RADIO_VOLUME`) on.
+fn put_map_world_stewie(e: &mut Engine, variant: u32) {
+    e.set_stewie(engine_core::extend::stewie::HOLOTAPE_EMPTY_SUBTITLE, true);
+    e.set_stewie(engine_core::extend::stewie::MAP_KEEPS_RADIO_VOLUME, true);
+    put_map_world(e, variant);
+}
+
+/// nv-rs's lStewieAl's Tweaks rows S0182 and S0208 on: a note's sounds with no subtitle left keep
+/// the empty array as it is, and a note with no valid sound leaves the radio volume, native as
+/// translated (the translation carries the rows; the native family's bodies must too, or the rows
+/// are lost with the family on).
+#[test]
+fn map_menu_update_playing_sounds_with_stewie_s0182_s0208_diff() {
+    let cases: [((u32, AbiFn), &'static [u32]); 2] = [
+        (
+            engine_core::entry!(
+                0x0079_a660,
+                interface::map_menu_p3::map_menu_update_playing_sounds(Ptr)
+            ),
+            &[10, 3, 4, 0],
+        ),
+        (
+            engine_core::entry!(0x0079_9dc0, interface::map_menu_p3::fn_00799dc0(Ptr)),
+            &[8, 9, 0, 1, 2],
+        ),
+    ];
+    for (typed, variants) in cases {
+        Diff::new(typed)
+            .in_arena_and(
+                &[Arg::MapMenu],
+                CALLEES,
+                &[0x0070_27b0, 0x0070_2680],
+                variants,
+                put_map_world_stewie,
+            )
+            .max_cases(32)
+            .max_calls(2000)
+            .run()
+            .assert_same();
+    }
 }
 
 #[test]

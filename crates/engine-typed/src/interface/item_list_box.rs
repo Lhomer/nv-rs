@@ -108,6 +108,8 @@ const ITEM_CONSTRUCT: u32 = 0x0076_b630;
 const ITEM_COPY: u32 = 0x004b_c810;
 const STRING_LENGTH: u32 = 0x0044_a670;
 const STRING_COPY: u32 = 0x0040_6d30;
+/// The exe's empty string (`01011584`): Tweaks' S0199.12 names a nameless item with it.
+const EMPTY_STRING: u32 = 0x0101_1584;
 const STRING_APPEND: u32 = 0x0040_6d50;
 const DYNAMIC_CAST: u32 = 0x00ec_43fb;
 const MODDED_SUFFIX: u32 = 0x0103_45e8;
@@ -764,6 +766,18 @@ pub fn fn_00719ef0(
                     let length = if name == 0 && nameless_item_guard_on(e) {
                         e.mem.set_u8(buffer, 0);
                         0
+                    } else if name == 0 && e.stewie(engine_core::extend::stewie::LIST_BOX_NULL_NAME)
+                    {
+                        // nv-rs's lStewieAl's Tweaks row S0199.12 (`MiscCrashFixes`, the calls at
+                        // `0x71A019` and `0x71A02D`, Tweaks' `TESFullName_GetName`): no name
+                        // component names the item "" (the exe's empty string, `01011584`), its
+                        // length and copy asked as the exe asks them.
+                        let length = e.call(STRING_LENGTH, &args![EMPTY_STRING]).u32();
+                        e.call(
+                            STRING_COPY,
+                            &args![buffer, length.wrapping_add(1), EMPTY_STRING],
+                        );
+                        length
                     } else {
                         let characters = name_characters(e, name);
                         let length = e.call(STRING_LENGTH, &args![characters]).u32();
