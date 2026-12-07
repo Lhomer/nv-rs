@@ -744,6 +744,7 @@ fn observe(e: &mut Engine, run: &mut Run, dt: f32) {
         havok: w.as_ref().is_some_and(|w| w.handing.is_some()),
         wall: w.as_ref().map_or(0.0, |w| w.wall_most),
         floor_load: w.as_ref().map_or(0.0, |w| w.floor_most),
+        hands: w.as_ref().map_or(0.0, |w| w.hands_most),
         dead: crate::new_physics::is_dead(e, run.target),
         shown,
         root: at,

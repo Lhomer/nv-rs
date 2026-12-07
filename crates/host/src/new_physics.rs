@@ -590,6 +590,8 @@ struct Outcome {
     /// The most the floor carried in a frame (body weights), and a wall (N).
     floor_most: f32,
     wall_most: f32,
+    /// The most the hands and forearms carried in a frame, downed (N: the floor's and the walls').
+    hands_most: f32,
     /// Seconds since the hit; the pellets of its burst (1 a single hit).
     since: f32,
     pellets: u32,
@@ -1105,6 +1107,7 @@ fn strike(
         overwritten: 0,
         floor_most: 0.0,
         wall_most: 0.0,
+        hands_most: 0.0,
         since: 0.0,
     });
     a.pass_logs = 0;
@@ -1772,6 +1775,10 @@ pub fn apply(e: &mut Engine) {
                 o.floor_most = o
                     .floor_most
                     .max(np.report.floor_load.iter().sum::<f32>() / weight);
+            }
+            // The hands' load as `[np pose]` says it, whoever has the body.
+            if let Some(d) = np.down.as_ref() {
+                o.hands_most = o.hands_most.max(d.reading.hands);
             }
             let spine = model().body("Bip01 Spine2").unwrap_or(0);
             o.spine_peak = o.spine_peak.max(
@@ -4411,6 +4418,8 @@ pub(crate) struct Watch {
     /// The open hit's most against a wall (N) and on the floor (body weights).
     pub wall_most: f32,
     pub floor_most: f32,
+    /// The open hit's most on the hands and forearms, downed (N).
+    pub hands_most: f32,
     /// The standing pelvis height Delirium measures against (game units), once it has had it.
     pub standing: Option<f32>,
 }
@@ -4442,6 +4451,7 @@ pub(crate) fn watch(actor: u32) -> Option<Watch> {
                 handing: a.handing,
                 wall_most: a.outcome.as_ref().map_or(0.0, |o| o.wall_most),
                 floor_most: a.outcome.as_ref().map_or(0.0, |o| o.floor_most),
+                hands_most: a.outcome.as_ref().map_or(0.0, |o| o.hands_most),
                 standing: a.dl.standing,
             }
         })

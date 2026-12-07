@@ -19,17 +19,40 @@ const FAKE_CONTROLLER: u32 = 0x0200_e800;
 
 /// Failures found by the replay and open (each its scenario, its check and why, reported to
 /// Patrick): tracked here, never hidden. The test fails on any other failure, and on one of these
-/// passing (it is then fixed: take it off the list). None open now (the slope's hand-back to the
-/// AI was fixed with the legs' blend, `RELEASE_FOR`).
-const KNOWN_OPEN: &[(&str, &str)] = &[];
+/// passing (it is then fixed: take it off the list).
+///
+/// `rise-knockdown: hands carry a body's load` (Patrick's 10:23 clip, its hands at 89 kN):
+/// knocked down mid-rise by an Anti-Materiel Rifle round, lying on Delirium, the hands read 12 kN
+/// (5 to 8 each, the forearms nothing) though the body lies still. New Physics' bodies are put on
+/// Delirium's pose each frame and its hands' capsules (3.4 units round) lie a few units in the
+/// ground there; the step's floor holds them out against their own wrist joint every frame, and
+/// that is what is read. Neither lifting the hands out (it breaks the wrist joint) nor turning
+/// them up about it (past the wrist's hinge limit) brings it down.
+const KNOWN_OPEN: &[(&str, &str)] = &[(RISE_KNOCKDOWN, HANDS)];
+const RISE_KNOCKDOWN: &str = "rise-knockdown";
+const HANDS: &str = "hands carry a body's load";
 
-/// Open over Patrick's PC run on 5f52c0e (`replays/pc-5f52c0e.txt`), each reported to him: none.
-/// `downed-face-down` (New Physics' rise sat up, never brought its feet under it and was given up)
+/// `downed-face-down: no joint far past its limit rising`, open on each of Patrick's PC runs
+/// (his 10:23 clip: the thighs about 82 degrees out rising from a heap): the rise from the front
+/// folds both thighs to 125 degrees from standing (82 past the data's cone) while the pelvis is
+/// still 16 to 25 units up, and holds them there until it stands. Its kneel puts each foot 0.35 m
+/// behind a hip still under a thigh's length off the ground, so the knee is bent forward under the
+/// body. Its hands read 7.7 to 9.1 kN lying on Delirium (as [`KNOWN_OPEN`]'s rise-knockdown).
+const FACE_DOWN: &str = "downed-face-down";
+const RISING_JOINTS: &str = "no joint far past its limit rising";
+
+/// Open over Patrick's PC run on 5f52c0e (`replays/pc-5f52c0e.txt`), each reported to him: the
+/// face-down rise's thighs and its hands lying ([`FACE_DOWN`]), the trench's hands lying (9.8 kN).
+/// Fixed before: `downed-face-down` (New Physics' rise sat up, never brought its feet under it and was given up)
 /// stands since Delirium's pose lying is drawn out of the ground (`delirium_np::lift_out`): its
 /// rise had begun with New Physics' bodies put into the floor under the stand-in lying flat.
 /// `trench` (made-up bumps, 37-degree slopes everywhere) passes since the actor's nudge clear of
 /// them is capped (Patrick's 14:56 clip).
-const KNOWN_OPEN_PC_5F52C0E: &[(&str, &str)] = &[];
+const KNOWN_OPEN_PC_5F52C0E: &[(&str, &str)] = &[
+    (FACE_DOWN, HANDS),
+    (FACE_DOWN, RISING_JOINTS),
+    ("trench", HANDS),
+];
 
 /// The way from the player through the target (flat, unit): the way its plan's first hit from the
 /// front pushes (from behind, the other way); a scenario with no plan, its first hit's.
@@ -337,6 +360,7 @@ fn replay(s: &Scenario) -> (Vec<String>, bool) {
             havok: p.as_ref().is_some_and(|p| p.handing.is_some()),
             wall: p.as_ref().map_or(0.0, |p| p.wall_most),
             floor_load: p.as_ref().map_or(0.0, |p| p.floor_most),
+            hands: p.as_ref().map_or(0.0, |p| p.hands_most),
             dead: died,
             shown,
             root: f.reference(),
@@ -415,8 +439,9 @@ fn replay_patricks_pc_run_on_5f52c0e() {
     assert!(fixed.is_empty(), "fixed, take off KNOWN_OPEN: {fixed:#?}");
 }
 
-/// Open over Patrick's PC run on 8a9b4a4 (`replays/pc-8a9b4a4.txt`), each reported to him: none.
-const KNOWN_OPEN_PC_8A9B4A4: &[(&str, &str)] = &[];
+/// Open over Patrick's PC run on 8a9b4a4 (`replays/pc-8a9b4a4.txt`), each reported to him: the
+/// face-down rise's thighs and its hands lying ([`FACE_DOWN`]).
+const KNOWN_OPEN_PC_8A9B4A4: &[(&str, &str)] = &[(FACE_DOWN, HANDS), (FACE_DOWN, RISING_JOINTS)];
 
 /// Patrick's PC run on 8a9b4a4 (the game's self-test with Delirium; `replays/pc-8a9b4a4.txt`: its
 /// hits, slopes, the trench's ground as cast under the body and its lengths), run again over the
@@ -433,8 +458,9 @@ fn replay_patricks_pc_run_on_8a9b4a4() {
     assert!(fixed.is_empty(), "fixed, take off KNOWN_OPEN: {fixed:#?}");
 }
 
-/// Open over Patrick's PC run on fcb591c (`replays/pc-fcb591c.txt`), each reported to him.
-const KNOWN_OPEN_PC_FCB591C: &[(&str, &str)] = &[];
+/// Open over Patrick's PC run on fcb591c (`replays/pc-fcb591c.txt`), each reported to him: the
+/// face-down rise's thighs and its hands lying ([`FACE_DOWN`]).
+const KNOWN_OPEN_PC_FCB591C: &[(&str, &str)] = &[(FACE_DOWN, HANDS), (FACE_DOWN, RISING_JOINTS)];
 
 /// Patrick's PC run on fcb591c (the game's self-test with Delirium; `replays/pc-fcb591c.txt`: its
 /// hits, slopes, the trench's ground as cast and its lengths), run again over the stand-in, each
@@ -488,10 +514,11 @@ fn the_range_obstacles_never_shove_the_body() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
-/// Open over Patrick's PC run on 8c17bf8 (`replays/pc-8c17bf8.txt`), each reported to him: none.
+/// Open over Patrick's PC run on 8c17bf8 (`replays/pc-8c17bf8.txt`), each reported to him: the
+/// face-down rise's thighs and its hands lying ([`FACE_DOWN`]).
 /// `downed-face-down` (its rise from lying flat on its front sat up and was given up three times)
 /// stands since Delirium's pose lying is drawn out of the ground (`delirium_np::lift_out`).
-const KNOWN_OPEN_PC_8C17BF8: &[(&str, &str)] = &[];
+const KNOWN_OPEN_PC_8C17BF8: &[(&str, &str)] = &[(FACE_DOWN, HANDS), (FACE_DOWN, RISING_JOINTS)];
 
 /// Patrick's PC run on 8c17bf8 (the game's self-test with Delirium, its flat scenarios on clear
 /// ground; `replays/pc-8c17bf8.txt`), run again over the stand-in, each scenario acted by its
@@ -533,7 +560,14 @@ fn a_body_lying_sunk_into_the_ground_is_drawn_out_of_it() {
         .collect();
     assert_eq!(scenarios.len(), names.len());
     crate::delirium_stand_in::set_sink(0.2);
-    let (failed, _) = run_all(&scenarios, &[]);
+    // Each lying on Delirium, its hands read as [`KNOWN_OPEN`]'s rise-knockdown's (11.7 to 12.5
+    // kN).
+    let known = [
+        ("amr-standing", HANDS),
+        (RISE_KNOCKDOWN, HANDS),
+        ("heavy-rises", HANDS),
+    ];
+    let (failed, _) = run_all(&scenarios, &known);
     crate::delirium_stand_in::set_sink(0.0);
     assert!(failed.is_empty(), "failed: {failed:#?}");
 }

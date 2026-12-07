@@ -36,6 +36,8 @@ pub struct Frame {
     /// The open hit's most against a wall (N) and on the floor (body weights).
     pub wall: f32,
     pub floor_load: f32,
+    /// The open hit's most on the hands and forearms, downed (N).
+    pub hands: f32,
     /// The game has the actor dead.
     pub dead: bool,
     /// The bodies on screen (each body's node's world, game units): `drawn` while New Physics has
@@ -128,8 +130,18 @@ pub const HAND_NEAR: f32 = 15.0;
 /// The most against a wall (N) and on the floor (body weights) a body may carry.
 pub const WALL_MOST: f32 = 20000.0;
 pub const FLOOR_MOST: f32 = 25.0;
+/// The most the hands and forearms carry, downed, whoever has the body (N; about five body
+/// weights), as `[np pose]` says it: Patrick's 10:23 clip read 89 kN on them.
+pub const HANDS_MOST: f32 = 4000.0;
 /// Down or dead, no joint further out of the skeleton's limits (degrees).
 pub const JOINT_MOST: f32 = 5.0;
+/// Rising, no joint further out of the skeleton's limits (degrees): New Physics' squat takes the
+/// thighs past the data's limits (40 to 46 degrees in the CI's rises); Patrick's 10:23 clip rose
+/// from a heap with them about 82 out.
+pub const RISING_JOINT_MOST: f32 = 50.0;
+/// Down on New Physics' own (its refusals' frames), no joint further out of the skeleton's limits
+/// (degrees): Patrick's 10:23 clip had the upper arms 167 degrees out while down.
+pub const NP_DOWN_JOINT_MOST: f32 = 30.0;
 /// Lying this long (s) before the joints are judged.
 pub const LIMITS_AFTER: f32 = 0.25;
 /// No body's node further under the floor (game units).
@@ -166,6 +178,9 @@ pub const NP_DOWN_MOST: f32 = 0.5;
 /// place and pose, the blend cut short and the rest, up to 1.5 units and any turn, dropped in a
 /// frame).
 pub const LET_GO_CUT_MOST: f32 = 0.75;
+/// A light hit that keeps it standing is let go to its animation within this (s) of its last hit
+/// (2.0 to 2.5 in the CI's light hits; Patrick's 10:23 clip held a 9mm's stagger 4.5 s).
+pub const LIGHT_LET_GO_MOST: f32 = 3.0;
 pub const LET_GO_TURN_MOST: f32 = 2.0;
 /// While New Physics has the actor its reference moves at most this far in a frame (game units):
 /// the actor taken to the body whole at a step's end jumped 7 to 16 units (Patrick's 14:56 clip).
@@ -342,6 +357,29 @@ pub fn judge(
                 (None, None) => "never drawn".into(),
             },
             Where::Pc,
+        );
+        // From its last hit to the let-go to its animation.
+        let hit_at = frames
+            .iter()
+            .filter(|f| f.hit > 0.0)
+            .map(|f| f.t)
+            .fold(f32::NEG_INFINITY, f32::max);
+        let held = match released {
+            Some(i) if hit_at.is_finite() => frames[i].t - hit_at,
+            _ => frames.last().map_or(0.0, |f| f.t) - hit_at.max(0.0),
+        };
+        check(
+            "a light hit let go in time",
+            held <= LIGHT_LET_GO_MOST,
+            format!(
+                "let go {held:.2} s after its last hit{} (at most {LIGHT_LET_GO_MOST:.1})",
+                if released.is_some() {
+                    ""
+                } else {
+                    ", never let go"
+                }
+            ),
+            Where::Both,
         );
     }
     if expect.rises {
@@ -532,6 +570,21 @@ pub fn judge(
         ),
         Where::Both,
     );
+    // The open hit's most so far: the frame it first reached its most, and who had the body.
+    let hands = frames.iter().map(|f| f.hands).fold(0.0f32, f32::max);
+    let hands_at = frames
+        .iter()
+        .find(|f| f.hands >= hands && hands > 0.0)
+        .map_or((0.0, ""), |f| (f.t, f.owner));
+    check(
+        "hands carry a body's load",
+        hands <= HANDS_MOST,
+        format!(
+            "the hands and forearms at most {hands:.0} N (at {:.2} s, {}; at most {HANDS_MOST:.0})",
+            hands_at.0, hands_at.1
+        ),
+        Where::Both,
+    );
     // The pelvis's fastest way up over a tenth of a second: a rise its own pace, never stood up in
     // a moment (Patrick's 12:56 clip: a head hit mid-rise, "snaps instantly into a standing idle
     // pose"), never thrown up.
@@ -583,6 +636,45 @@ pub fn judge(
         joint <= JOINT_MOST,
         format!(
             "a joint at most {joint:.1} degrees out while down or dead (at most {JOINT_MOST:.0})"
+        ),
+        Where::Both,
+    );
+    // Rising: Delirium's or New Physics' rise, the worst joint out of the data's limits.
+    let mut rising_out = (0.0f32, 0.0f32, "");
+    for f in frames.iter().filter(|f| !f.drawn.is_empty()) {
+        if f.rising || f.owner.ends_with(" rise") {
+            let (_, out, worst) = crate::delirium_np::into_limits(&f.drawn, 0);
+            if out.to_degrees() > rising_out.0 {
+                rising_out = (out.to_degrees(), f.t, worst);
+            }
+        }
+    }
+    check(
+        "no joint far past its limit rising",
+        rising_out.0 <= RISING_JOINT_MOST,
+        format!(
+            "a joint at most {:.1} degrees out rising ({} at {:.1} s; at most {RISING_JOINT_MOST:.0})",
+            rising_out.0, rising_out.2, rising_out.1
+        ),
+        Where::Both,
+    );
+    // Down on New Physics' own (not rising): the worst joint out of the data's limits.
+    let mut np_down_out = (0.0f32, 0.0f32, "");
+    for f in frames.iter().filter(|f| !f.drawn.is_empty()) {
+        if f.down && !f.rising && f.owner == "new physics" {
+            let (_, out, worst) = crate::delirium_np::into_limits(&f.drawn, 0);
+            if out.to_degrees() > np_down_out.0 {
+                np_down_out = (out.to_degrees(), f.t, worst);
+            }
+        }
+    }
+    check(
+        "no joint far past its limit down on New Physics",
+        np_down_out.0 <= NP_DOWN_JOINT_MOST,
+        format!(
+            "a joint at most {:.1} degrees out down on New Physics ({} at {:.1} s; at most \
+             {NP_DOWN_JOINT_MOST:.0})",
+            np_down_out.0, np_down_out.2, np_down_out.1
         ),
         Where::Both,
     );
