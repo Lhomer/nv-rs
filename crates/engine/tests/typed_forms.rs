@@ -87,8 +87,9 @@ const FORM_ENUM_TABLE: u32 = 0x0118_7000;
 const GROUP_TAG: u32 = 0x0118_7020;
 const GROUP_TAG_VALUE: u32 = 0x5055_5247;
 
-// Callees with a double of their own.
-const OPERATOR_NEW: u32 = 0x0040_1000;
+// Callees with a double of their own. `MemoryManager::allocate` stands in for the allocation
+// `operator new` makes (`operator new` itself is native in the CRT family).
+const ALLOCATE: u32 = 0x00aa_3e40;
 const OPERATOR_DELETE: u32 = 0x0040_1030;
 const BUFFER_REALLOC: u32 = 0x0042_f5d0;
 const MAP_LOOKUP: u32 = 0x0085_3130;
@@ -161,7 +162,7 @@ const SAVE_KIND_AT: u32 = 0x17;
 const HANDLER_NO_IDS: u32 = 0x620;
 
 /// Every callee answered by a word of its own.
-const ANSWERED: [u32; 88] = [
+const ANSWERED: [u32; 89] = [
     0x0047_0470, // the source file list's destructor
     0x0046_ffb0, // and its wrapper
     0x0048_6b80, // the form array's remove
@@ -215,7 +216,6 @@ const ANSWERED: [u32; 88] = [
     0x0041_21b0, // the actor base data's callee
     0x0046_23f0, // the actor base data's callee
     0x0048_1680, // the actor base data's callee
-    0x00ec_658f, // the actor base data's callee
     0x0086_2110, // the actor base data's callee
     0x0056_afc0, // the actor base data's callee
     0x0048_8350, // the actor base data's callee
@@ -245,7 +245,9 @@ const ANSWERED: [u32; 88] = [
     0x0048_9100, // the full name's setter
     0x0096_bbc0, // the iterator's walk
     0x00ec_782f, // the vector constructor iterator
-    0x00ec_5fce, // and destructor iterator
+    0x0047_a1a0, // the destructor iterator's elements: a message icon's,
+    0x0040_2c40, // an icon's
+    0x0048_a490, // and a texture swap model's
     0x0048_8f50, // TESModelRDT's base constructor
     0x0048_04d0, // TESBipedModelForm::InitializeDataComponent
     0x0048_0570, // and ClearDataComponent
@@ -424,11 +426,11 @@ fn world(e: &mut Engine) {
         0x0048_6d60,
         0x0048_6ca0,
     );
-    e.register(OPERATOR_NEW, |e, a| {
+    e.register(ALLOCATE, |e, a| {
         if e.mem.u32(NEW_FAILS) != 0 {
             ret(0)
         } else {
-            ret(heap_block(e, a[0]))
+            ret(heap_block(e, a[1]))
         }
     });
     e.register(OPERATOR_DELETE, |_, _| ret(0));
@@ -2436,7 +2438,6 @@ fn actor_world(e: &mut Engine) {
         0x0041_21b0,
         0x0046_23f0,
         0x0048_1680,
-        0x00ec_658f,
         0x0086_2110,
         0x0056_afc0,
         0x0048_8350,
@@ -2453,6 +2454,9 @@ fn actor_world(e: &mut Engine) {
         0x0087_f9f0,
         0x0084_a6d0,
     );
+    // `__onexit` (`00ec6553`), under the C runtime's `atexit` (the crt family's, which runs): it
+    // takes the function and answers it, so `atexit` answers 0.
+    e.register(0x00ec_6553, |_, a| ret(a[0]));
     e.register(0x0040_eb10, |_, a| {
         let (x, y, tolerance) = (
             f32::from_bits(a[0]),
@@ -3855,7 +3859,9 @@ fn ab_world(e: &mut Engine) {
         0x0048_9100,
         0x0096_bbc0,
         0x00ec_782f,
-        0x00ec_5fce,
+        0x0047_a1a0,
+        0x0040_2c40,
+        0x0048_a490,
         0x0048_8f50,
         0x0048_04d0,
         0x0048_0570,
@@ -6052,7 +6058,7 @@ const OB_SCALE_AT: u32 = 0x40;
 
 /// The callees answered by a word of their own. `00693ef0`, which sets the reference's flag 0x10,
 /// is a pathing native and runs as it is.
-const OB_ANSWERED: [u32; 46] = [
+const OB_ANSWERED: [u32; 42] = [
     0x0064_df10, // the string's deallocate
     0x0047_26b0, // the file's current chunk type
     0x0051_0130, // the parent list's removal
@@ -6064,10 +6070,6 @@ const OB_ANSWERED: [u32; 46] = [
     0x0040_6d00, // sprintf_s
     0x00a5_a040, // the node's preparation
     0x00a5_9c60, // and update (the scene family's: by address here)
-    0x0066_4840, // the object manager
-    0x0066_4f50, // its build
-    0x008d_6f30, // the result's word (the AI queries': by address here)
-    0x0056_9350, // the reference's call with it
     0x0060_3bb0, // the type 0x2a form's call
     0x0044_4ed0, // the reference's 3D test
     0x0050_d4a0, // the form's test
@@ -6136,7 +6138,6 @@ const OB_BY_ADDRESS: &[u32] = &[
     0x0045_bc00,
     0x0092_c870,
     0x00a5_9c60,
-    0x008d_6f30,
 ];
 
 fn ob_answer_at(addr: u32) -> u32 {
@@ -6228,10 +6229,6 @@ fn ob_world(e: &mut Engine) {
         0x0040_6d00,
         0x00a5_a040,
         0x00a5_9c60,
-        0x0066_4840,
-        0x0066_4f50,
-        0x008d_6f30,
-        0x0056_9350,
         0x0060_3bb0,
         0x0044_4ed0,
         0x0050_d4a0,
@@ -6456,7 +6453,7 @@ fn ob_string_copy_construct() {
 
 #[test]
 fn ob_string_destruct() {
-    Diff::new(entry!(0x0044_a540, debug_string::destruct(u32)))
+    Diff::new(entry!(0x0044_a540, debug_string::destruct(u32) -> u32))
         .ob()
         .inputs(&[Input::Of(OB_PICK)])
         .setup(|e, case| {
@@ -6565,7 +6562,7 @@ fn ob_string_erase() {
 
 #[test]
 fn ob_string_tidy() {
-    Diff::new(entry!(0x0044_a730, debug_string::tidy(u32, bool, u32)))
+    Diff::new(entry!(0x0044_a730, debug_string::tidy(u32, bool, u32) -> u32))
         .ob()
         .inputs(&[
             Input::Of(OB_PICK),
@@ -7451,41 +7448,6 @@ fn ob_bound_tree_object_destruct() {
                 ob_world(e);
                 ob_dying(e, case.word(0), case.word(1), true)
             }]
-        })
-        .run()
-        .assert_same();
-}
-
-#[test]
-fn ob_type_25_result() {
-    Diff::new(entry!(0x0050_f810, object::type_25_result(u32, u32, u32) -> u32))
-        .ob()
-        .inputs(&[
-            Input::Of(&[0x25, 0x24, 0x125]),
-            Input::Flag,
-            Input::Flag,
-            Input::Of(&[0, 0x77]),
-            Input::Flag,
-        ])
-        .setup(|e, case| {
-            ob_world(e);
-            let this = ob_object(e, VTABLE);
-            e.mem.set_u8(this + 4, case.word(0) as u8);
-            set_ob_answer(e, 0x0066_4840, case.word(1) * 0x0123_0000);
-            let result = if case.word(2) != 0 {
-                ob_object(e, VTABLE)
-            } else {
-                0
-            };
-            set_ob_answer(e, 0x0066_4f50, result);
-            e.mem.set_u32(SLOT_ANSWERS + 0x100, case.word(3));
-            set_ob_answer(e, 0x008d_6f30, 0x0456_0000);
-            let argument = if case.word(4) != 0 {
-                ob_object(e, VTABLE)
-            } else {
-                0
-            };
-            vec![this, argument, 0x0bad_0003]
         })
         .run()
         .assert_same();
@@ -9057,7 +9019,7 @@ fn pk_conditions_swap_function_data() {
 
 #[test]
 fn ob_string_end_string_at() {
-    Diff::new(entry!(0x0044_a880, debug_string::end_string_at(u32, u32)))
+    Diff::new(entry!(0x0044_a880, debug_string::end_string_at(u32, u32) -> u32))
         .ob_own(0x0044_a880)
         .inputs(&[Input::Of(OB_PICK), Input::Of(&[0, 1, 3, 15])])
         .setup(|e, case| {
@@ -9070,7 +9032,7 @@ fn ob_string_end_string_at() {
 
 #[test]
 fn ob_string_assign_char() {
-    Diff::new(entry!(0x0044_a8c0, debug_string::assign_char(u32, u32)))
+    Diff::new(entry!(0x0044_a8c0, debug_string::assign_char(u32, u32) -> u32))
         .ob_own(0x0044_a8c0)
         .inputs(&[Input::Of(&[0, 0x41, 0xff]), Input::Of(&[0, 0x7a, 0x80])])
         .setup(|e, case| {
@@ -9134,7 +9096,7 @@ fn ob_string_max_size() {
 fn ob_string_copy_to_new_storage() {
     Diff::new(entry!(
         0x0044_aa10,
-        debug_string::copy_to_new_storage(u32, u32, u32)
+        debug_string::copy_to_new_storage(u32, u32, u32) -> u32
     ))
     .ob()
     .inputs(&[
@@ -9184,8 +9146,8 @@ fn ob_string_holds() {
         .assert_same();
 }
 
-/// The exceptions' base: `std::exception`'s constructor clears its two words, its copy copies them
-/// (after a vtable of its own), its destructor clears the vtable.
+/// The exceptions' base: `std::exception`'s constructor clears its two words. Its copy
+/// (`00ec7944`) and destructor (`00ec79a1`), the C runtime family's, run as they are.
 fn ex_world(e: &mut Engine) {
     ob_world(e);
     e.register(0x00ec_78e0, |e, a| {
@@ -9193,27 +9155,15 @@ fn ex_world(e: &mut Engine) {
         e.mem.set_u32(a[0] + 8, 0);
         ret(a[0])
     });
-    e.register(0x00ec_7944, |e, a| {
-        let (this, other) = (a[0], a[1]);
-        e.mem.set_u32(this, 0x0101_1e1e);
-        for at in [4, 8] {
-            let word = e.mem.u32(other + at);
-            e.mem.set_u32(this + at, word);
-        }
-        ret(this)
-    });
-    e.register(0x00ec_79a1, |e, a| {
-        e.mem.set_u32(a[0], 0);
-        ret(0)
-    });
 }
 
-/// A built `logic_error`: a vtable, the base's two words and `text` as the message at +0xc.
+/// A built `logic_error`: a vtable, the base's two words (a text it borrows, so a copy shares it)
+/// and `text` as the message at +0xc.
 fn ex_object(e: &mut Engine, text: &[u8]) -> u32 {
     let x = e.mem.alloc(0x28);
     e.mem.set_u32(x, 0x0101_73dc);
     e.mem.set_u32(x + 4, 0x0123_4567);
-    e.mem.set_u32(x + 8, 1);
+    e.mem.set_u32(x + 8, 0);
     let s = ob_string(e, text);
     copy_bytes(e, x + 0xc, s, 0x1c);
     x
@@ -10554,16 +10504,16 @@ fn pf_once_per_day() {
         .assert_same();
 }
 
-/// The new types `SetPackType` is given: each table's arms, 0x11 (counted as 0) and one past them.
+/// The new types `SetPackType` is given: every type its tables name, 0x11 (counted as 0) and one past them.
 const PF_NEW_TYPES: &[u32] = &[
-    0, 1, 2, 3, 4, 7, 8, 9, 0xc, 0xd, 0xe, 0xf, 0x10, 0x11, 0x1c, 0x20,
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0xa, 0xb, 0xc, 0xd, 0xe, 0xf, 0x10, 0x11, 0x1c, 0x20,
 ];
 
 #[test]
 fn pf_set_pack_type() {
     Diff::new(entry!(0x0067_0fc0, package::set_pack_type(u32, i32)))
         .pf_caller()
-        .max_cases(2048)
+        .max_cases(2560)
         .inputs(&[
             Input::Of(PF_TYPES),
             Input::Of(PF_SEEDS),

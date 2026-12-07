@@ -7,6 +7,42 @@ machinery runs.
 
 ## Resume here
 
+### Claude, 2026-12-07 (merge slaterain main 34df2b46..a9596a2a, 22 commits)
+
+**Status: see the merge commit.** Merged exactly to a9596a2a (#1456), upstream main's tip (nothing
+newer left out); this time 7a64a311 (#1409) and 115ca6c8 (#1412) come with it. 348 Havok and CRT
+functions (#1418), about 375 more C runtime functions, SpeedTree's last 314, the save game's
+references map, distant terrain and the game's trees (309) native; JohnnyGuitar NVSE built in
+(#1455); texture-list crash fixes and the render thread stopped at exit (#1454); quit no longer hangs
+with threaded audio (#1438); the Unix launcher's game folders and CrossOver plugin list (#1411,
+#1415); a faster hygiene test and diff harness.
+- Conflicts: README (the fork's Mods line with upstream's 8,000 count), game_ini.tsv and
+  nv-rs-sections.ini (bJGEditorIDs, bJGInstalled, bMCM, bStewieTweaks, bUIO), host lib.rs (both
+  module lists), fixes.rs (JG_INSTALLED beside the fork's STEWIE and MCM rows, both tests).
+- **JohnnyGuitar:** upstream's built-in JG joins the fork's crates/johnnyguitar. bJGInstalled is 0
+  in every preset (`jg_installed_is_off_in_every_preset`, `OFF_IN_EVERY_PRESET`). Built-in JG reads
+  and writes no co-save section, so with bCosaveKeep the real plugin's section is still kept.
+- **Stewie S0050 re-applied in native code:** `hide_tree` (006fcfa0) went native in #1456 without
+  Tweaks' jump at its entry (no manager: the LOD warning, nothing hidden). New
+  `manager_hide_tree_with_stewie_s0050` (native against translation, row on, failing before). An
+  audit of every Stewie row in a native function (207 translated functions with rows) finds no
+  other row missing. No other fork-edited function went native in this range.
+- **Havok natives (#1418):** the fork's New Physics and Delirium hooks are registered over their
+  addresses, which takes those families off direct calls (`typed_direct`), so the native code
+  still goes through them; the replays, rail tests and physics self-tests pass (host lib, 601).
+  `motion_filter_bits` (00c90ed0) is native now, so the fork's S0199.04 Havok test no longer
+  doubles it (as upstream's own activate test); it still fails with the row taken out.
+- nvse's `the_results_match_the_real_game_bit_for_bit` fails in the cloud container (dTan90 and
+  dTanh30 one ulp off) on upstream a9596a2a alone too: the container's libm, not this merge.
+- **Exit paths (#1454, #1438):** `end_process` now has one owner (a later caller on another thread
+  parks) and stops the render thread; the fork's exits (the test room, the range watch, the phone
+  range, the save copy-out's exit hook) all go through it. The range watch's give-up line is now
+  kept as the log's last line (`end_line`), as upstream's own exits do. The launcher's settings
+  list gains bQuitAudioStop beside the fork's rows; the fork never touched the Unix launcher or
+  game-folders, so #1411 and #1415 came in clean.
+- **Next action:** Patrick: a clip on this build (distant trees and LOD, quitting, staggers); the
+  clip items still open from 2026-12-06 continue below.
+
 ### Claude, 2026-12-06 (Patrick's 10:23 clip on b8aa23e: rises fail, the rail pit, hand forces)
 
 **Status: see the commit.** First of the clip's five items, the sinking (item 2) and the forces

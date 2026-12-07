@@ -592,13 +592,16 @@ fn queue_doubles(e: &mut Engine) {
     e.register(0x0044_1440, constructor::<2>);
     e.register(0x0044_1920, constructor::<3>);
     e.register(0x0043_fd40, constructor::<4>);
-    // The memory manager: a block, or none when the world says so.
-    e.register(0x0040_1000, |e, a| {
+    // The memory manager's allocation: a block, or none when the world says so. `operator new`
+    // (`00401000`) is native in the CRT family, so its allocation stands in (its getter runs as
+    // itself on both sides).
+    e.register(0x00aa_3e40, |e, a| {
+        let size = a[1];
         if e.mem.u32(Q_ALLOC_FAILS) != 0 {
             return ret(0);
         }
-        e.mem.set_u32(Q_ALLOCATED, e.mem.u32(Q_ALLOCATED) + a[0]);
-        ret(e.mem.alloc(a[0]))
+        e.mem.set_u32(Q_ALLOCATED, e.mem.u32(Q_ALLOCATED) + size);
+        ret(e.mem.alloc(size))
     });
     // The memory contexts: their depth kept, each scope given the context it entered.
     e.register(0x0040_4eb0, |e, a| {
@@ -4165,13 +4168,16 @@ fn noted(e: &mut Engine, a: &[u32]) -> Ret {
     ret(a.first().copied().unwrap_or(0))
 }
 
-/// `operator new`: a block of junk, or none when the world says so.
+/// `operator new`'s allocation: a block of junk, or none when the world says so. The size is the
+/// last word, whether the caller passes the memory manager (the allocator's own form) or only the
+/// size (the one-argument allocation some units call).
 fn xd_new(e: &mut Engine, a: &[u32]) -> Ret {
+    let size = a.last().copied().unwrap_or(0);
     if e.mem.u32(XD_NEW_FAILS) != 0 {
         return ret(0);
     }
-    let block = e.mem.alloc(a[0].max(0x20));
-    for i in 0..a[0].max(0x20) {
+    let block = e.mem.alloc(size.max(0x20));
+    for i in 0..size.max(0x20) {
         e.mem.set_u8(block + i, 0xa5);
     }
     ret(block)
@@ -4202,7 +4208,6 @@ const XD_NOTED: &[u32] = &[
     0x0040_7a90,
     0x0043_7240,
     0x0041_8d20,
-    0x0066_65a0,
     0x0043_8bf0,
     0x0058_9500,
     0x007b_3fa0,
@@ -4231,8 +4236,8 @@ const XD_NOTED: &[u32] = &[
     XD_SLOT_3_FN,
 ];
 
-/// The family's stand-ins: `operator new`, the constructors (each giving its type), the callees
-/// of other units, the world vtable's slots.
+/// The family's stand-ins: `operator new`'s callees, the constructors (each giving its type), the
+/// callees of other units, the world vtable's slots.
 fn xd_stand_ins(e: &mut Engine) {
     xd_stand_ins_with(e, true);
 }
@@ -4241,7 +4246,7 @@ fn xd_stand_ins(e: &mut Engine) {
 /// false) not. A test that names the pathing family leaves the step to it: the family holds it.
 fn xd_stand_ins_with(e: &mut Engine, map_step: bool) {
     e.map(CONTROL, 0x1000);
-    e.register(0x0040_1000, xd_new);
+    e.register(0x00aa_3e40, xd_new);
     for &addr in XD_NOTED {
         e.register(addr, noted);
     }
@@ -5049,6 +5054,16 @@ fn xd_set_lock_ptr() {
 fn xd_set_teleport() {
     Diff::new(entry!(0x0041_9120, extra_data::access::set_teleport(u32, u32) -> u32))
         .xd_setter(0x2b, XD_VALUES)
+        .setup(|e, case| {
+            let w = xd_world(e, case.word(0));
+            let extra = place_kind(e, &w, case.word(0), 0x2b);
+            // The old data's destructor writes to it.
+            if extra != 0 && e.mem.u32(extra + 0xc) != 0 {
+                let data = junk(e, 0x10);
+                e.mem.set_u32(extra + 0xc, data);
+            }
+            vec![w.list, case.word(1)]
+        })
         .run()
         .assert_same();
 }
@@ -5695,6 +5710,7 @@ fn xd_plane_set_linked() {
 fn xd_teleport_data_delete() {
     Diff::new(entry!(0x0041_9220, extra_data::access::teleport_data_delete(u32, u32) -> u32))
         .xd_data_delete()
+        .family(&engine_typed::lockfree::LOCKFREE)
         .run()
         .assert_same();
 }
@@ -11453,6 +11469,15 @@ fn xq_teleport_extra_new() {
 fn xq_teleport_extra_delete() {
     Diff::new(entry!(0x0042_c5b0, extra_data::classes::teleport_extra_delete(u32, u32) -> u32))
         .xd_data_delete()
+        .inputs(&[Input::Of(&[0, 1]), Input::Of(&[0, 1, 2, 3])])
+        .setup(|e, case| {
+            xd_stand_ins(e);
+            e.register(0x0040_1030, nothing);
+            let extra = junk(e, 0x10);
+            let data = if case.word(0) == 0 { 0 } else { junk(e, 0x10) };
+            e.mem.set_u32(extra + 0xc, data);
+            vec![extra, case.word(1)]
+        })
         .run()
         .assert_same();
 }
@@ -13186,9 +13211,11 @@ const XT_NOTED: &[u32] = &[
 ];
 
 /// The range's typed calls into the pathing family (an array's buffer freed, the bound object
-/// array's body, the shrink test) and the forms family's lookup by id, which the extra data Diffs do
-/// not name: they go by address, to the translations or the stand-ins.
+/// array's body, the shrink test), the lock-free family's (the teleport data's destructor) and the
+/// forms family's lookup by id, which the extra data Diffs do not name: they go by address, to the
+/// translations or the stand-ins.
 const XT_BY_ADDRESS: &[u32] = &[
+    0x0066_65a0,
     0x006a_8500,
     0x006b_3eb0,
     0x006f_3170,

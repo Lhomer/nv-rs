@@ -233,6 +233,8 @@ fn give_up(phase: &str, secs: u64, what: &str) -> ! {
         "Test Range: stuck for {secs} s ({phase}); last step: {what}; running: {running}. The game is closed: its main thread cannot be got back from inside the game's load."
     );
     eprintln!("{line}");
+    // Said again as the log's last line once the render thread has stopped.
+    engine_platform::end_line(&line);
     let plain = format!(
         "The Test Range did not finish loading ({secs} s without progress), so the game will close.\n\nLast step: {what}\n\nThe game's log (userdata\\logs) has the details."
     );

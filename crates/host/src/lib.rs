@@ -72,6 +72,7 @@ pub mod player_high_process;
 pub mod player_move;
 pub mod quick_loot;
 pub mod quick_start;
+pub mod quit_audio_stop;
 pub mod range_cells;
 mod range_floor;
 mod range_save;
