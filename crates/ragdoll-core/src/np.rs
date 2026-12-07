@@ -254,7 +254,8 @@ pub const RISE_OVER_FEET_HANDS: f32 = 0.6;
 pub const HANDS_CARRY_LOAD: f32 = 50.0;
 /// A rise that begins with the chest facing down (the front's up under minus this) rises from the
 /// front: first onto the knees (the pelvis to [`KNEEL_HEIGHT`] of standing height over the knees,
-/// each foot [`KNEEL_FOOT`] (m) behind its hip, the torso up), then a foot forward,
+/// each foot [`KNEEL_FOOT`] (m) behind its knee, the knee on the ground where the thigh reaches
+/// behind the hip, the torso up), then a foot forward,
 /// [`LUNGE_FOOT`] (m) in front of its hip and lifted [`LUNGE_LIFT`] (m) until it is within
 /// [`LUNGE_THERE`] (m) of its place; each stage at most [`FRONT_STAGE_MOST`] (s). Rising off the
 /// front with the rise's own goals (the torso turned up and leant toward the feet, the feet drawn
@@ -1370,10 +1371,18 @@ impl Np {
                 // Upright, each foot stays where it is, set down on its own ground (followed
                 // under the hips, the feet and the hips chased each other).
                 let at = if front_stage == 1 {
-                    // Kneeling: the foot behind its hip, the knee under it.
+                    // Kneeling: the foot [`KNEEL_FOOT`] behind its knee, the knee on the ground
+                    // where the thigh reaches from the hip: behind it while the hip is lower
+                    // than a thigh, under it once the hip is up (under it at once, a hip 16 to
+                    // 25 units up folded each thigh forward under the body, 82 degrees past its
+                    // cone, Patrick's 10:23 clip).
+                    let thigh_len = crate::flinch::length(sub(worlds[calf].1, hip));
+                    let h = (hip[2] - ground).max(0.0);
+                    let knee_back = (thigh_len * thigh_len - h * h).max(0.0).sqrt();
+                    let behind = KNEEL_FOOT * UNITS + knee_back;
                     [
-                        hip[0] + back_dir[0] * KNEEL_FOOT * UNITS,
-                        hip[1] + back_dir[1] * KNEEL_FOOT * UNITS,
+                        hip[0] + back_dir[0] * behind,
+                        hip[1] + back_dir[1] * behind,
                         0.0,
                     ]
                 } else if front_stage == 2 {
