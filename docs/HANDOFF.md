@@ -27,8 +27,10 @@ helpers made native (#1484 to #1496, with #1459, #1475 and #1476). Natives 8,938
   place and a missing one has 0 vertices). Every `stewie::` use is kept (1,049 to 1,053 with the
   two ports and their tests).
 - **Fork hooks:** the fork's thread-races row registers over 00652140/60/90 (the face-gen lock's
-  depth), now native and reached by `typed_call!` from `facegen/manager.rs`; a registration
-  clears the family's direct calls, so the locked counts still run. The other newly native
+  depth), now native; upstream's `facegen/manager.rs` reached the take and release with
+  `typed_call!`, which `repo_hygiene`'s overridable rule refuses, so they are `e.call` now. The
+  table's counts for 00652140 (4) and 00652190 (8) are the extra-data list's own `lock` and
+  `unlock`, which the checker matches by name. The other newly native
   addresses the fork names (004538e0, 00461130, 00470470, 0054da20, 0054db50, 00567400,
   00567790, 00aa13e0) are called or doubled in tests only.
 - **JohnnyGuitar:** untouched; `NV_JG_INSTALLED` stays off.
