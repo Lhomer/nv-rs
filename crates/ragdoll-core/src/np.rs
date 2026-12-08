@@ -388,6 +388,11 @@ pub struct Np {
     /// About to be handed to the game's ragdoll: the body is brought inside the skeleton's own
     /// limits (`np_body::Tracking::data_limits`); `report.limit_most` says how far out it still is.
     pub to_limits: bool,
+    /// Every body lying face down rises from the front (kneel, then a foot forward), armed or
+    /// not: set where Delirium's muscles follow this pose. Off, only an armed body does (its own
+    /// rise unarmed stands on slopes and beside crates, where the front's stages were never
+    /// tuned).
+    pub front_unarmed: bool,
     /// Each joint's allowance out of its limits while they are soft
     /// (`np_body::Tracking::allow`), and the last frame's limits (soft, the data's, without a
     /// reach): the allowance is measured afresh when any changes.
@@ -574,6 +579,7 @@ impl Np {
             weapon_side: None,
             firing: false,
             to_limits: false,
+            front_unarmed: false,
             limit_allow: Vec::new(),
             soft_was: (false, false, true),
             on_data_limits: false,
@@ -1167,16 +1173,18 @@ impl Np {
             };
             // Judged once, as the rise begins from lying (a rise from the back pitches its front
             // down as it comes over its feet: judged on, it was pulled back down to kneel).
-            // Armed (one arm pushes, the weapon kept: both arms push the chest up and back over
-            // the feet, which a single arm could not; on knees and one hand its feet never took
-            // its weight) or not: unarmed, the rise's own push lifted the pelvis with the torso
-            // still flat and facing down, both thighs folded 82 degrees past their cone
-            // (Patrick's 10:23 clip).
+            // Armed (one arm pushes, the weapon kept): both arms push the chest up and back
+            // over the feet, which a single arm could not (on knees and one hand its feet never
+            // took its weight); unarmed the rise's own push stands it in about 4 s. Unarmed on
+            // Delirium too ([`Np::front_unarmed`]): there the rise's own push lifted the pelvis
+            // with the torso still flat and facing down, both thighs folded 82 degrees past
+            // their cone (Patrick's 10:23 clip).
             if down.front_stage == 0
                 && !down.front_done
                 && down.rising <= dt
                 && down.labeler.label == Label::Lying
                 && front_up < -FRONT_START
+                && (self.weapon_side.is_some() || self.front_unarmed)
             {
                 down.front_stage = 1;
                 down.front_for = 0.0;

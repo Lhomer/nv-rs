@@ -25,8 +25,10 @@ over the CI's scenarios and Patrick's four PC runs:
   from standing, 82 past the data's cone (Patrick's "thighs about 82 out rising from a heap").
   The replays carry no weapon, so every replayed body is unarmed, and the rise from the front
   (kneel, then a foot forward) was for armed bodies only. Unarmed, the rise's own push lifted the
-  pelvis from 0.3 to 0.74 m with the torso still flat and facing down. Now every body lying face
-  down rises from the front (`np.rs`, the `front_stage` start), and the kneel sets each knee
+  pelvis from 0.3 to 0.74 m with the torso still flat and facing down. Now every body Delirium
+  has rises from the front lying face down, armed or not (`Np::front_unarmed`, set in
+  `delirium_np`; on New Physics' own, unarmed, five fixture rises on slopes and by a crate failed
+  with it, so it stays as it was there), and the kneel sets each knee
   where the thigh reaches behind a hip still lower than a thigh, the foot `KNEEL_FOOT` behind it
   (at once under the hip, the knee folded forward). Worst joint now 25.6 degrees (Spine2); it
   stands in 7.1 s (at most 9). A real game's armed body already took the kneel.

@@ -2159,6 +2159,9 @@ pub(crate) fn frame_for(
     // it, the arms pushing off through planted hands, its joint limits while downed.
     let alive = !d.killed;
     let follows = alive && d.own.follows();
+    // Face down, armed or not, its rise is from the front (Patrick's 10:23 clip: unarmed, the
+    // rise's own push folded both thighs 82 degrees past their cone).
+    np.front_unarmed = true;
     // Dead mid-rise, its wait: New Physics brings the limbs inside the skeleton's limits (as it
     // does for the game's ragdoll's hand-over) while Delirium's muscles still follow its pose.
     if d.dying.is_some() {

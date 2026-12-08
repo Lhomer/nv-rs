@@ -37,7 +37,8 @@ const HANDS: &str = "hands carry a body's load";
 /// (his 10:23 clip: the thighs about 82 degrees out rising from a heap). Unarmed (as every replay
 /// is: the replays carry no weapon) it rose with the rise's own push, the pelvis lifted 0.3 to
 /// 0.74 m with the torso still flat and facing down, both thighs folded to 125 degrees from
-/// standing; it now rises from the front as an armed body does (kneel, then a foot forward), the
+/// standing; on Delirium it now rises from the front as an armed body does (`Np::front_unarmed`:
+/// kneel, then a foot forward), the
 /// knee set where the thigh reaches behind a hip still low, the worst joint 25.6 degrees out.
 const FACE_DOWN: &str = "downed-face-down";
 
