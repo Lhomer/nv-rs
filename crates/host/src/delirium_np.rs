@@ -1415,6 +1415,8 @@ pub(crate) fn put_on(np: &mut ragdoll_core::np::Np, drawn: &[(M3, V3)], moving: 
         st.v = *v;
         st.w = *w;
     }
+    // Held where they lie by the next step, not pushed out of the ground ([`Np::placed`]).
+    np.placed = true;
 }
 
 /// The impulse (N s) Delirium's shot force is scaled from: a hit this strong gets Delirium's own

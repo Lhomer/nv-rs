@@ -393,6 +393,13 @@ pub struct Np {
     /// rise unarmed stands on slopes and beside crates, where the front's stages were never
     /// tuned).
     pub front_unarmed: bool,
+    /// The bodies were put where they lie from outside (`delirium_np::put_on`: Delirium's pose)
+    /// since the last step: that step takes each forearm's and hand's floor no higher than it was
+    /// put, so it holds them where they lie rather than pushing them out every frame (Delirium's hands
+    /// are thinner than New Physics' capsules: put 3.5 units into the ground each frame, a hand
+    /// read 2 to 3.5 kN, the two hands and forearms up to 12.5 kN, on a body lying still:
+    /// Patrick's 10:23 clip).
+    pub placed: bool,
     /// Each joint's allowance out of its limits while they are soft
     /// (`np_body::Tracking::allow`), and the last frame's limits (soft, the data's, without a
     /// reach): the allowance is measured afresh when any changes.
@@ -580,6 +587,7 @@ impl Np {
             firing: false,
             to_limits: false,
             front_unarmed: false,
+            placed: false,
             limit_allow: Vec::new(),
             soft_was: (false, false, true),
             on_data_limits: false,
@@ -972,7 +980,8 @@ impl Np {
             body_wall_tops: self.body_wall_tops.clone(),
             pushes: Vec::new(),
         };
-        let tracking = self.with_allowance(tracking);
+        let mut tracking = self.with_allowance(tracking);
+        self.floors_where_placed(&mut tracking, floor / UNITS);
         self.stood_up += dt;
         self.report = self.model.step_world(
             &mut self.states,
@@ -1005,6 +1014,54 @@ impl Np {
     /// The legs' push now (N): [`crate::np_down::RISE_FORCE`] times strength and effort.
     pub fn push(&self) -> f32 {
         crate::np_down::RISE_FORCE * self.strength.clamp(0.5, 1.5) * self.effort.clamp(0.0, 1.0)
+    }
+
+    /// With [`Np::placed`], the forearms' and hands' floors under each of their ends in `tracking`
+    /// lowered to where that end lies, when it lies below it (the frame's flat floor at `floor`,
+    /// metres, for bodies with none of their own); [`Np::placed`] cleared. (Every body's
+    /// lowered, an upper arm lying in a trench went 7.4 units under its ground, and the
+    /// face-down rise began from a body read otherwise and folded its thighs again.)
+    fn floors_where_placed(&mut self, tracking: &mut Tracking, floor: f32) {
+        if !std::mem::take(&mut self.placed) {
+            return;
+        }
+        let flat = Plane {
+            p: [0.0, 0.0, floor],
+            n: [0.0, 0.0, 1.0],
+        };
+        let n = self.model.bodies.len();
+        let mut ends: Vec<[Plane; 2]> = (0..n)
+            .map(|i| match tracking.end_floors.get(i) {
+                Some(e) => *e,
+                None => {
+                    let f = match tracking.floors.get(i) {
+                        Some(f) if tracking.floors.len() > i => *f,
+                        _ => flat,
+                    };
+                    [f, f]
+                }
+            })
+            .collect();
+        let hands: Vec<usize> = self
+            .bodies
+            .arms
+            .iter()
+            .flat_map(|a| a[1..].iter().copied())
+            .collect();
+        for &i in &hands {
+            let (Some(def), Some(s)) = (self.model.bodies.get(i), self.states.get(i)) else {
+                continue;
+            };
+            for (end, e) in def.ends.into_iter().enumerate() {
+                let pl = &mut ends[i][end];
+                let centre = add(s.x, crate::active::qrot(s.q, sub(e, def.com)));
+                let depth = def.radius - dot(sub(centre, pl.p), pl.n);
+                if depth > 0.0 {
+                    pl.p = sub(pl.p, scale(pl.n, depth));
+                }
+            }
+        }
+        tracking.end_floors = ends;
     }
 
     /// One downed frame (M6): the body held on whatever touches it, falling with its muscles let
@@ -1883,7 +1940,8 @@ impl Np {
             body_wall_tops: self.body_wall_tops.clone(),
             pushes,
         };
-        let tracking = self.with_allowance(tracking);
+        let mut tracking = self.with_allowance(tracking);
+        self.floors_where_placed(&mut tracking, f);
         self.report = self.model.step_world(
             &mut self.states,
             &drives,

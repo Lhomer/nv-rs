@@ -35,14 +35,17 @@ tests' in-place bodies listed for the wrap and patch guard (#1481). Natives 7,49
 **Status: see the commit.** Four new replay checks (`physics_checks::judge`), and what they find
 over the CI's scenarios and Patrick's four PC runs:
 - **"hands carry a body's load"** (at most `HANDS_MOST`, 4 kN, as `[np pose]` reads the hands and
-  forearms, whoever has the body). Reproduced: lying on Delirium the hands read 7.7 to 12.5 kN
-  (rise-knockdown, amr-standing, heavy-rises, the PC runs' downed-face-down and trench), 5 to 8 kN
-  each hand, nothing on the forearms, the body still. New Physics' bodies are put on Delirium's
-  pose each frame (`delirium_np::put_on`); its hand capsules (3.4 u round, longer than Delirium's
-  hands) lie a few units in the ground there, and the step's floor holds them out against their
-  own wrist joint every frame. Tried and taken out: lifting the hands out (breaks the wrist joint,
-  11.9 kN), turning each sunk body up about its joint (past the wrist's hinge limit, 15.8 kN). Open
-  in `KNOWN_OPEN` lists. While New Physics is the body the hands read at most 738 N.
+  forearms, whoever has the body). Fixed (2026-12-08): lying on Delirium the hands read 7.7 to
+  12.5 kN on a body lying still (rise-knockdown, amr-standing, heavy-rises, the PC runs'
+  downed-face-down and trench). A probe showed no joint fight (the wrist 0.0 to 0.5 degrees out):
+  each frame `delirium_np::put_on` puts New Physics' hands on Delirium's, 3.4 to 3.8 units into
+  the ground (its capsules are fatter than Delirium's hands), and the step pushed them out. Now
+  `put_on` sets `Np::placed` and the next step takes each forearm's and hand's floor no higher
+  than it lies (`Np::floors_where_placed`): at most 1.5 to 1.7 kN lying on open ground, 2.95 kN
+  in the trench. Every body's floor lowered, the trench's upper arm went 7.4 u under its ground
+  and the face-down rise folded its thighs again, so it is the forearms and hands only. (Tried
+  before and taken out: lifting the hands out, turning them up about the wrist.) Every
+  `KNOWN_OPEN` list is empty.
 - **"no joint far past its limit rising"** (at most 50 degrees; the CI's own rises reach 40 to 46,
   the squat's). Was failing on every PC run, now fixed: downed-face-down rose with both thighs 125 degrees
   from standing, 82 past the data's cone (Patrick's "thighs about 82 out rising from a heap").
@@ -60,7 +63,7 @@ over the CI's scenarios and Patrick's four PC runs:
 - **"a light hit let go in time"** (at most 3 s from its last hit): every light hit is let go 2.0 to
   2.5 s after it (rail-stagger 2.25 s). The clip's 4.5 s after the 17.244 9mm is not reproduced.
 - **Next action:** Patrick: the log lines from 17 s to the end of the 10:23 clip (the 9mm let-go
-  and the arms while down); then the hands' load on Delirium (the shadow bodies' push-out).
+  and the arms while down).
 
 ### Claude, 2026-12-07 (merge slaterain main 34df2b46..a9596a2a, 22 commits)
 
