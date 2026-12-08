@@ -204,6 +204,8 @@ pub fn lock_depth(e: &mut Engine) -> u32 {
 // Typed from 00652140
 /// Takes the face generation lock (`004538e0` on `011d5a9c` with 0), then counts the depth up.
 /// No arguments.
+/// nv-rs: its callers here use `e.call` for it and for `00652190`, as for every address in
+/// `overridable.tsv` (the fixes preset's thread-races row replaces both).
 pub fn lock(e: &mut Engine) {
     e.call(LOCK_TAKE, &args![LOCK, 0u32]);
     let depth = e.mem.u32(LOCK_DEPTH);
@@ -410,11 +412,11 @@ pub fn output_model_map_contents(e: &mut Engine, this: Ptr, output: u32) {
 /// (`00658950`, an `NiPointer` copy by value) and is touched.
 pub fn set_model(e: &mut Engine, this: Ptr, key: u32, model: u32) {
     let base = this.addr();
-    typed_call!(super::FAMILY, 0x0065_2140, lock(e));
+    e.call(0x0065_2140, &args![]);
     with_pointer(e, |e, entry| {
         if model == 0 {
             e.call(MAP_REMOVE_AT, &args![base.wrapping_add(4), key]);
-            typed_call!(super::FAMILY, 0x0065_2190, unlock(e));
+            e.call(0x0065_2190, &args![]);
             return;
         }
         let block = e.call(ALLOCATE, &args![0x10u32]).u32();
@@ -442,7 +444,7 @@ pub fn set_model(e: &mut Engine, this: Ptr, key: u32, model: u32) {
         );
         let held = pointer_get(e, entry);
         e.call(MODEL_MAP_TOUCH, &args![this, held]);
-        typed_call!(super::FAMILY, 0x0065_2190, unlock(e));
+        e.call(0x0065_2190, &args![]);
     });
 }
 
@@ -484,7 +486,7 @@ pub fn entry_destruct(e: &mut Engine, this: Ptr) {
 /// Answers whether it was found.
 pub fn find_model(e: &mut Engine, this: Ptr, key: u32, model: u32) -> bool {
     let base = this.addr();
-    typed_call!(super::FAMILY, 0x0065_2140, lock(e));
+    e.call(0x0065_2140, &args![]);
     with_pointer(e, |e, entry| {
         let mut found = false;
         if e.call(MAP_LOOKUP, &args![base.wrapping_add(4), key, entry])
@@ -504,7 +506,7 @@ pub fn find_model(e: &mut Engine, this: Ptr, key: u32, model: u32) -> bool {
             e.mem.set_u8(base.wrapping_add(0x20), 1);
             found = true;
         }
-        typed_call!(super::FAMILY, 0x0065_2190, unlock(e));
+        e.call(0x0065_2190, &args![]);
         found
     })
 }
@@ -532,7 +534,7 @@ fn touch_named(
             return false;
         }
         let mut found = false;
-        typed_call!(super::FAMILY, 0x0065_2140, lock(e));
+        e.call(0x0065_2140, &args![]);
         let name = e.call(first, &args![source]).u32();
         let mut hit = e
             .call(MAP_LOOKUP, &args![base.wrapping_add(4), name, entry])
@@ -555,7 +557,7 @@ fn touch_named(
             e.mem.set_u8(base.wrapping_add(0x20), 1);
             found = true;
         }
-        typed_call!(super::FAMILY, 0x0065_2190, unlock(e));
+        e.call(0x0065_2190, &args![]);
         found
     })
 }
@@ -593,7 +595,7 @@ pub fn set_limit(e: &mut Engine, this: Ptr, index: u32, value: u32) {
 /// `NiPointer` made and destroyed per entry, and an entry's model gets `0065c3a0`.
 pub fn walk_model_map(e: &mut Engine, this: Ptr) {
     let base = this.addr();
-    typed_call!(super::FAMILY, 0x0065_2140, lock(e));
+    e.call(0x0065_2140, &args![]);
     let first = e
         .call(MAP_FIRST_POSITION, &args![base.wrapping_add(4)])
         .u32();
@@ -618,7 +620,7 @@ pub fn walk_model_map(e: &mut Engine, this: Ptr) {
             });
         }
     });
-    typed_call!(super::FAMILY, 0x0065_2190, unlock(e));
+    e.call(0x0065_2190, &args![]);
 }
 
 // ---- The manager -------------------------------------------------------------------------------

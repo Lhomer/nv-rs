@@ -76,9 +76,9 @@
 00646360	0	JIP
 00646d00	0	JIP
 00646e50	1	nv-rs weighty combat
-00652140	0	nv-rs thread races
+00652140	4	nv-rs thread races (the counted calls are the extra-data list's own lock and unlock, matched by name)
 00652160	0	nv-rs thread races
-00652190	0	nv-rs thread races
+00652190	8	nv-rs thread races (the counted calls are the extra-data list's own lock and unlock, matched by name)
 0066e010	0	nv-rs causes keep no witness lists
 0066e440	0	nv-rs causes keep no witness lists
 0068f320	0	ITR
