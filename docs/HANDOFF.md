@@ -7,6 +7,33 @@ machinery runs.
 
 ## Resume here
 
+### Claude, 2026-12-08 (merge slaterain main fe101090..0b057a66, 1 commit)
+
+**Status: see the commit.** Merged slaterain/nv-rs main exactly through 0b057a66 (upstream had
+nothing newer): face-gen, Gamebryo's system library, archives, cells, tri shapes and the TES
+helpers made native (#1484 to #1496, with #1459, #1475 and #1476). Natives 8,938 to 10,405 by
+`entry!` count (upstream counts 11,009).
+- **Conflicts:** README's Native code line (the fork's Mods line kept, upstream's "about
+  11,000"); `tesobjectcell_p2.rs`'s `restore_tree_full_lod` (S0103 and its tests kept, the row-off
+  path is upstream's `e.call(0x0054_f4d0, ..)`); `typed_pathing.rs` (the fork's helpers and
+  Stewie-on tests kept, with upstream's `.goes_by_address(&[0x006e_5cc0])` on the door tests,
+  `cell_lock_stand_ins` and a real cell in the node-connections helper's variant 1, and
+  `.cell_refs()` plus `.ignore_calls(&[0x0096_04f0])` on the S0169 twin).
+- **Stewie:** two of the 1,467 newly native functions carried a Stewie row in their translation,
+  now ported into the native bodies with Stewie-on diff tests that fail with the row taken out:
+  S0103 (`TREE_FULL_LOD_KEPT`, the end of `TakeExteriorLocalMapPicture`, 0054ee80:
+  `cell_refs/local_map.rs`'s `restore_tree_full_lod`) and S0048 (`FACE_GEN_NULL_GEOMETRY`,
+  `LoadModelMesh`'s tri check, 00659ce0: `facegen/model.rs`'s `load_tri` reads the geometry in
+  place and a missing one has 0 vertices). Every `stewie::` use is kept (1,049 to 1,053 with the
+  two ports and their tests).
+- **Fork hooks:** the fork's thread-races row registers over 00652140/60/90 (the face-gen lock's
+  depth), now native and reached by `typed_call!` from `facegen/manager.rs`; a registration
+  clears the family's direct calls, so the locked counts still run. The other newly native
+  addresses the fork names (004538e0, 00461130, 00470470, 0054da20, 0054db50, 00567400,
+  00567790, 00aa13e0) are called or doubled in tests only.
+- **JohnnyGuitar:** untouched; `NV_JG_INSTALLED` stays off.
+- **Next action:** the clip's open items wait on Patrick's new clip.
+
 ### Claude, 2026-12-08 (merge slaterain main a9596a2a..fe101090, 2 commits)
 
 **Status: see the commit.** Merged slaterain/nv-rs main exactly through fe101090b (upstream had
