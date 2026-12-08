@@ -1167,15 +1167,16 @@ impl Np {
             };
             // Judged once, as the rise begins from lying (a rise from the back pitches its front
             // down as it comes over its feet: judged on, it was pulled back down to kneel).
-            // Armed only (one arm pushes, the weapon kept): both arms push the chest up and back
-            // over the feet, which a single arm could not (on knees and one hand its feet never
-            // took its weight); unarmed the rise's own push stands it in about 4 s.
+            // Armed (one arm pushes, the weapon kept: both arms push the chest up and back over
+            // the feet, which a single arm could not; on knees and one hand its feet never took
+            // its weight) or not: unarmed, the rise's own push lifted the pelvis with the torso
+            // still flat and facing down, both thighs folded 82 degrees past their cone
+            // (Patrick's 10:23 clip).
             if down.front_stage == 0
                 && !down.front_done
                 && down.rising <= dt
                 && down.labeler.label == Label::Lying
                 && front_up < -FRONT_START
-                && self.weapon_side.is_some()
             {
                 down.front_stage = 1;
                 down.front_for = 0.0;

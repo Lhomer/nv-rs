@@ -21,18 +21,21 @@ over the CI's scenarios and Patrick's four PC runs:
   11.9 kN), turning each sunk body up about its joint (past the wrist's hinge limit, 15.8 kN). Open
   in `KNOWN_OPEN` lists. While New Physics is the body the hands read at most 738 N.
 - **"no joint far past its limit rising"** (at most 50 degrees; the CI's own rises reach 40 to 46,
-  the squat's). Reproduced on every PC run: downed-face-down rises with both thighs 125 degrees
-  from standing, 82 past the data's cone (Patrick's "thighs about 82 out rising from a heap"),
-  from 5.2 s until it stands at 6.4 s, the pelvis 16 to 25 u up. The kneel stage puts each foot
-  0.35 m behind a hip still under a thigh's length off the ground, so the knees fold forward under
-  the body. Open in the PC runs' `KNOWN_OPEN` lists. The fix: push up on the hands first and bring
-  the knees under once the hips are at kneeling height.
+  the squat's). Was failing on every PC run, now fixed: downed-face-down rose with both thighs 125 degrees
+  from standing, 82 past the data's cone (Patrick's "thighs about 82 out rising from a heap").
+  The replays carry no weapon, so every replayed body is unarmed, and the rise from the front
+  (kneel, then a foot forward) was for armed bodies only. Unarmed, the rise's own push lifted the
+  pelvis from 0.3 to 0.74 m with the torso still flat and facing down. Now every body lying face
+  down rises from the front (`np.rs`, the `front_stage` start), and the kneel sets each knee
+  where the thigh reaches behind a hip still lower than a thigh, the foot `KNEEL_FOOT` behind it
+  (at once under the hip, the knee folded forward). Worst joint now 25.6 degrees (Spine2); it
+  stands in 7.1 s (at most 9). A real game's armed body already took the kneel.
 - **"no joint far past its limit down on New Physics"** (at most 30): no frame in CI has New Physics
   holding the body down, so the clip's arms at 167 degrees are not reproduced.
 - **"a light hit let go in time"** (at most 3 s from its last hit): every light hit is let go 2.0 to
   2.5 s after it (rail-stagger 2.25 s). The clip's 4.5 s after the 17.244 9mm is not reproduced.
 - **Next action:** Patrick: the log lines from 17 s to the end of the 10:23 clip (the 9mm let-go
-  and the arms while down); then the face-down rise's kneel.
+  and the arms while down); then the hands' load on Delirium (the shadow bodies' push-out).
 
 ### Claude, 2026-12-07 (merge slaterain main 34df2b46..a9596a2a, 22 commits)
 
