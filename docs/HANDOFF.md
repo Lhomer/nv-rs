@@ -7,6 +7,29 @@ machinery runs.
 
 ## Resume here
 
+### Claude, 2026-12-08 (merge slaterain main a9596a2a..fe101090, 2 commits)
+
+**Status: see the commit.** Merged slaterain/nv-rs main exactly through fe101090b (upstream had
+nothing newer): the rest of the C runtime, magic targets, cell-041 and Gamebryo animation made
+native (#1478, with #1469's reference 3D load, enable parents and Havok glue), and the C runtime
+tests' in-place bodies listed for the wrap and patch guard (#1481). Natives 7,492 to 8,938 by
+`entry!` count (upstream counts 9,518).
+- **Conflict:** README's Mods and Native code lines: the fork's mods (MCM and lStewieAl's Tweaks
+  built in) with upstream's "about 9,500".
+- **Stewie:** none of the 1,446 newly native functions is one of the 207 translated bodies with
+  a Stewie row; every `stewie::` use (1,049) is the same before and after. S0019
+  (`ai/actor_update.rs`) and S0329 (`game_update/player.rs`) kept beside upstream's magic-target
+  changes.
+- **Fork hooks:** of the addresses the fork's own code names, two are newly native: the C
+  runtime's dynamic cast (0x00ec43fb) and `vsprintf_s` (0x00ec6bb5), both doubled only in
+  `new_physics_vats_tests`.
+- **S0131's test:** `xf_init_item_with_stewie_s0131` stopped on a read at -4 in six seeds: the
+  dynamic cast `InitItem` calls is native now, and upstream's `xf_init_item` gives the casts their
+  classes (`xf_init_classes`); the S0131 twin now does too. It fails with the row taken out of the
+  native body and passes with it.
+- **JohnnyGuitar:** untouched; `NV_JG_INSTALLED` stays off.
+- **Next action:** the clip's open items (below).
+
 ### Claude, 2026-12-07 (the 10:23 clip's open items in CI: hands, joints, the let-go)
 
 **Status: see the commit.** Four new replay checks (`physics_checks::judge`), and what they find

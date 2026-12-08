@@ -6928,7 +6928,11 @@ fn xf_init_item_with_stewie_s0131() {
             engine_core::extend::stewie::MAP_MARKER_REPUTATION_INDEX,
             true,
         );
-        xf_list_world(e, case.word(0))
+        // `InitItem`'s casts run as the real cast (native since fe101090b): their classes, as
+        // `xf_init_item` gives them.
+        let words = xf_list_world(e, case.word(0));
+        xf_init_classes(e, case.word(0), words[1]);
+        words
     })
     .run()
     .assert_same();
