@@ -7291,6 +7291,7 @@ fn xf_init_item_with_stewie_s0131() {
         xf_init_classes(e, case.word(0), words[1]);
         words
     })
+    .goes_by_address(NATIVES_BY_ADDRESS)
     .run()
     .assert_same();
 }
