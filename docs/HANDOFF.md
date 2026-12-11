@@ -7,6 +7,20 @@ machinery runs.
 
 ## Resume here
 
+### Codex, 2026-12-10 (takes over from Claude: AGENTS.md and a check of the environment)
+
+**Status: appended the fork's instructions to AGENTS.md and ran the Linux checks from ad0dee83.**
+- Rust and Cargo 1.99.1. Formatting (passed, 1m 14.9s) and the `nv-viewer` play build (passed, 27m 24.3s).
+- `repo_hygiene` (89 passed, 52.3 s) and `host --lib` (601 passed, 2 ignored, 53m 39.9s).
+- Stewie (36 passed, 27.1 s), ragdoll-core (105 passed, 5.6 s),
+  delirium-bridge (23 passed, 22.8 s), nv-launcher (203 passed, 2 ignored, 1m 08.4s),
+  updater (16 passed, 0.8 s) and `stewie_fixes` (16 passed, 56.8 s).
+- Debian provided a four-CPU quota, 16 GiB memory and 30 GiB free disk at the start.
+  Rust was staged outside PATH, pkg-config was present and ALSA development files were
+  extracted locally. Upstream Git, Actions and the release were reachable. Cargo fetch passed, 3.1 s.
+  Linux verification covered only the requested commands. Playtesting and packaging were skipped.
+- **Next action:** Patrick reviews the pull request and sends the first real task.
+
 ### Claude, 2026-12-08 (merge slaterain main fe101090..0b057a66, 1 commit)
 
 **Status: see the commit.** Merged slaterain/nv-rs main exactly through 0b057a66 (upstream had
