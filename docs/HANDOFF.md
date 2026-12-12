@@ -7,6 +7,40 @@ machinery runs.
 
 ## Resume here
 
+### Codex, 2026-12-12 (slaterain main 0b057a669..f03e427e4, 1 commit)
+
+Merged upstream #1527 into `codex/merge-upstream-f03e427e` from
+`claude/mouse-look-like-original` at `ad0dee837`. Upstream ended at `f03e427e4` when fetched.
+The additions and deletions in all 25 upstream files match that commit line for line.
+
+Five conflicts were resolved as follows.
+
+- `overridable.tsv` adds `008705d0` beside the fork's `008706b0` with weighty combat,
+  `00873200` and `00874c10`. The navmesh row `006dd6f0` also came through. Callers still
+  dispatch to both new entries by address.
+- `pathinglocation.rs` keeps the S0235 guard and closes its test before
+  `far_bounded_candidates`. Both upstream Vault 21 tests and `valid_fallback` follow it.
+- `game_ini.tsv` keeps all eleven fork rows from `bPerkEveryLevel` through `bEquipmentStats`
+  and adds `bScriptsAfterAITasks` and `bCrashFixNavMeshFallback`.
+- `fixes.rs` keeps all eleven fork registrations from `perk_every_level` through `perks`
+  and adds `SCRIPTS_AFTER_AI_TASKS`.
+- `nv-rs-sections.ini` retains the fork settings and Stewie Tweaks rows with both new
+  commented blocks. The launcher keeps its rows and adds one plain-language label (48 to 49).
+
+**Stewie audit.** All 1,134 occurrences of `stewie::` on 1,132 Rust lines match in order
+within each file before and after. Of these, 1,118 are in unchanged files. The other 16 are in
+`main_p2.rs` (2), `pathinglocation.rs` (2), `fixes.rs` (11) and the host's `lib.rs` (1).
+No translated body became native, so no row needed porting.
+
+**Timing and presets.** In fixes, real threads finish the AI work before object and quest
+scripts run. The original join still takes the completions. Vanilla and stepped threads keep
+their original order. The New Physics and Delirium hand-off is unchanged in code.
+`bNewPhysics` remains 0. JIP, MCM and UIO stay on in fixes. JohnnyGuitar stays off
+in every preset.
+
+**Next action.** Review the checks and merge the pull request into
+`claude/mouse-look-like-original`.
+
 ### Claude, 2026-12-08 (merge slaterain main fe101090..0b057a66, 1 commit)
 
 **Status: see the commit.** Merged slaterain/nv-rs main exactly through 0b057a66 (upstream had

@@ -6,6 +6,11 @@ status in [LEDGER.md](LEDGER.md), and the full list of systems in
 [SYSTEMS.md](SYSTEMS.md). The log up to 2026-10-14 is in
 [history/milestones-2026-10-14.md](history/milestones-2026-10-14.md).
 
+Upstream fixes through `f03e427e4` (2026-12-12) are on the review branch. The
+[merge audit](HANDOFF.md#resume-here) found all Stewie calls intact and no change
+to the New Physics hand-off. Live play remains unverified. Next, review the pull
+request and its CI results before merging into `claude/mouse-look-like-original`.
+
 Local ARM crash investigation (2026-11-21): a recursive-lock publication failure
 and duplicate scrap-buffer ownership were reproduced and corrected in focused
 real-thread tests (including the pool's inlined unlock). Gameplay validation
