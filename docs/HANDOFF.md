@@ -7,6 +7,26 @@ machinery runs.
 
 ## Resume here
 
+### Cursor, 2026-12-22 (Windows start crash, `0xc0000005`)
+
+Play build `3a9049df` stopped 1–4 s into start, at “Preparing shaders 179 of
+18791”, with no Rust panic. The shipped `FalloutNV.exe` fault offset
+`0xe2f599` is naga 30.0.1 `FunctionInfo::process_expression`
+(`valid/analyzer.rs` line 879): dropping the old `ExpressionInfo` before
+overwriting `self.expressions[handle]`. A valid `TypeResolution` never owns a
+`StructMember` vector; that drop walking 48-byte members means the slot was
+already corrupt.
+
+The start had refused an out-of-date pipeline cache and was compiling every
+shader. Module-queue threads and `all_cores()` workers were compiling at once.
+The change waits for in-flight module jobs, then compiles the rest on every
+core, and gives those compile threads an 8 MiB stack (wgpu’s note on
+`create_shader_module`). Concurrent naga validation of converted WGSL is
+tested. Live Windows play with Patrick’s mods was not run here.
+
+**Next action.** Review the pull request into
+`claude/mouse-look-like-original` and a Windows cold-cache start.
+
 ### Codex, 2026-12-12 (slaterain main 0b057a669..f03e427e4, 1 commit)
 
 Merged upstream #1527 into `codex/merge-upstream-f03e427e` from

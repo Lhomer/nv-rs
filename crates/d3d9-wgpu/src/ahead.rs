@@ -71,6 +71,9 @@ where
                 let send = send.clone();
                 std::thread::Builder::new()
                     .name(name.to_string())
+                    // Same stack as the start's compile threads (`SHADER_COMPILE_STACK` in
+                    // `device`): naga's parser and validator on a worker.
+                    .stack_size(8 << 20)
                     .spawn(move || {
                         qos::thread_started();
                         work(&shared, &send)
