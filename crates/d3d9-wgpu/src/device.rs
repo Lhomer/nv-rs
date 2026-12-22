@@ -7275,11 +7275,13 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
     /// threads. Shaders the game creates later are made in the background or on the draw that
     /// needs them, and counted ([`Made::late_shaders`]).
     ///
-    /// The start uses every core at normal priority: the jobs no module thread has started are
+    /// The start uses every core at normal priority: the jobs a module thread is already doing
+    /// are waited for first, with the threads raised, then the jobs no thread has started are
     /// taken back and made here on [`all_cores`] threads (the game waits at its next frame
-    /// anyway), the ones a module thread is doing are waited for with the threads raised. The
-    /// loading screen counts them with the `then` listed pipelines that follow, one bar. How
-    /// many it waited for (`0`: none).
+    /// anyway). The two pools do not compile at once: a cold start of every shader on a
+    /// many-thread machine otherwise has the module threads and every core in naga's validator
+    /// and the driver's pipeline compiler together. The loading screen counts them with the
+    /// `then` listed pipelines that follow, one bar. How many it waited for (`0`: none).
     fn wait_for_start(&mut self, then: usize) -> usize {
         // Not before the game has a shader (a multisampled target made first asks for this too).
         if self.start_done || self.shader_bytecode.is_empty() {
@@ -7311,28 +7313,24 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
                 &p,
             );
         };
+        if let Some(q) = &self.modules_ahead {
+            q.boost(true);
+            // No module thread starts another job while the start compiles: the ones already
+            // underway finish, then every core takes the rest.
+            q.hold(true);
+        }
         let taken: Vec<(
             ModKey,
             std::sync::Mutex<Option<crate::ahead::Job<ModuleMade>>>,
         )> = match &mut self.modules_ahead {
-            Some(q) => {
-                q.boost(true);
-                q.take_all_queued()
-                    .into_iter()
-                    .map(|(k, job)| (k, std::sync::Mutex::new(Some(job))))
-                    .collect()
-            }
+            Some(q) => q
+                .take_all_queued()
+                .into_iter()
+                .map(|(k, job)| (k, std::sync::Mutex::new(Some(job))))
+                .collect(),
             None => Vec::new(),
         };
-        let made = on_workers(
-            &taken,
-            cores,
-            |(_, job)| {
-                let job = job.lock().unwrap_or_else(|e| e.into_inner()).take();
-                job.map(|job| job())
-            },
-            &mut show,
-        );
+        let taken_n = taken.len();
         // Where the threads' time went (the log line below): converting, modules, libraries.
         let mut spent = [std::time::Duration::ZERO; 3];
         let mut libraries = 0usize;
@@ -7344,13 +7342,6 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
                 libraries += 1;
             }
         };
-        for ((k, _), m) in taken.into_iter().zip(made) {
-            if let Some(m) = m {
-                add(&m);
-                self.library_made(&m.library);
-                self.keep_module(k, m.module);
-            }
-        }
         // The ones the module threads were doing; the loading screen about four times a second.
         let deadline = START_DEADLINE_FOR_TESTS.load(Ordering::Relaxed);
         let mut last: Option<std::time::Instant> = None;
@@ -7367,7 +7358,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
                 self.keep_module(k, m.module);
             }
             if !matches!(last, Some(t) if t.elapsed().as_millis() < 250) {
-                show(waiting - left);
+                show(waiting - taken_n - left);
                 last = Some(std::time::Instant::now());
             }
             if left == 0 {
@@ -7379,7 +7370,24 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_i
             );
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+        let made = on_workers(
+            &taken,
+            cores,
+            |(_, job)| {
+                let job = job.lock().unwrap_or_else(|e| e.into_inner()).take();
+                job.map(|job| job())
+            },
+            &mut |d| show(waiting - taken_n + d),
+        );
+        for ((k, _), m) in taken.into_iter().zip(made) {
+            if let Some(m) = m {
+                add(&m);
+                self.library_made(&m.library);
+                self.keep_module(k, m.module);
+            }
+        }
         if let Some(q) = &self.modules_ahead {
+            q.hold(false);
             q.boost(false);
         }
         drop(show);
@@ -14144,13 +14152,20 @@ fn on_workers<T: Sync, R: Send>(
     std::thread::scope(|s| {
         let mut workers = Vec::new();
         for _ in 0..threads.min(items.len()) {
-            workers.push(s.spawn(|| loop {
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                let Some(item) = items.get(i) else { break };
-                let r = f(item);
-                *results[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
-                done.fetch_add(1, Ordering::Relaxed);
-            }));
+            // wgpu's `create_shader_module` can use a lot of stack (naga's parser and validator);
+            // the default thread stack is not always enough on a worker.
+            let worker = std::thread::Builder::new()
+                .name("nv-wgpu-compile".into())
+                .stack_size(SHADER_COMPILE_STACK)
+                .spawn_scoped(s, || loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(item) = items.get(i) else { break };
+                    let r = f(item);
+                    *results[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+                    done.fetch_add(1, Ordering::Relaxed);
+                })
+                .expect("a shader compile thread");
+            workers.push(worker);
         }
         // Until every worker is out (also one that panicked: the scope then passes it on).
         let mut last: Option<std::time::Instant> = None;
@@ -14183,6 +14198,10 @@ fn on_workers<T: Sync, R: Send>(
 fn all_cores() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get())
 }
+
+/// Stack for a thread that compiles a shader (naga parse, validate, SPIR-V): wgpu documents that
+/// `create_shader_module` may need more than a default thread stack.
+const SHADER_COMPILE_STACK: usize = 8 << 20;
 
 /// Tests only: each module job waits this many milliseconds before it starts (jobs in flight
 /// across the game's start), and the start fails past this many (a wait that would not end).

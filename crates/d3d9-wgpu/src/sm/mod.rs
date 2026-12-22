@@ -802,4 +802,32 @@ mod tests {
         assert!(parse(&[0x1234_5678, END]).is_err());
         assert!(tokens(&[1, 2, 3]).is_err());
     }
+
+    /// The start compiles converted shaders on many threads at once. Each conversion is parsed
+    /// and validated with naga, as wgpu does; that must stay safe when many threads do it
+    /// together (the Dec 2026 start crash was an access violation in that validator).
+    #[test]
+    fn converted_shaders_validate_on_several_threads_at_once() {
+        let p = parse(&small_vertex_shader()).unwrap();
+        let link = wgsl::Link {
+            inputs: vec![wgsl::Input::Float(3)],
+            varyings: vec![wgsl::Semantic {
+                usage: usage::TEXCOORD,
+                index: 0,
+            }],
+            centroid: Vec::new(),
+            ..wgsl::Link::default()
+        };
+        let source = wgsl::convert(&p, &link).unwrap();
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                let source = source.clone();
+                scope.spawn(move || {
+                    for _ in 0..50 {
+                        validate(&source).expect("the converted vertex shader");
+                    }
+                });
+            }
+        });
+    }
 }

@@ -11,6 +11,13 @@ Upstream fixes through `f03e427e4` (2026-12-12) are on the review branch. The
 to the New Physics hand-off. Live play remains unverified. Next, review the pull
 request and its CI results before merging into `claude/mouse-look-like-original`.
 
+Windows start crash (2026-12-22): a Play build of `3a9049df` stopped with
+`0xc0000005` while compiling shaders. The fault is naga 30.0.1 dropping a
+validator `ExpressionInfo` whose type bits were not a valid resolution. The
+start now finishes module-thread compiles before every core takes the rest, and
+shader compile threads get an 8 MiB stack. Live Windows play with mods is still
+unverified. Next, review the pull request into `claude/mouse-look-like-original`.
+
 Local ARM crash investigation (2026-11-21): a recursive-lock publication failure
 and duplicate scrap-buffer ownership were reproduced and corrected in focused
 real-thread tests (including the pool's inlined unlock). Gameplay validation
